@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Nadia — Asisten Pribadi, Tugas & Keuangan</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <!-- Layar Kunci PIN Admin -->
+    <div class="lock-overlay" id="layarKunci">
+      <div class="lock-card">
+        <div class="brand" style="justify-content: center; margin-bottom: 10px">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <span class="brand-name">Nadia</span>
+        </div>
+        <h2>Dashboard Pribadi</h2>
+        <p class="card-desc">Masukkan PIN Admin untuk membuka data & Nadia.</p>
+        <div class="input-row" style="margin-top: 14px">
+          <input
+            type="password"
+            id="inputPinAdmin"
+            placeholder="Masukkan PIN..."
+            autocomplete="current-password"
+          />
+          <button class="btn btn-primary" id="tombolMasukPin">Masuk</button>
+        </div>
+        <p class="lock-error" id="errorPin"></p>
+      </div>
+    </div>
+
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <div class="brand">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <span class="brand-name">Nadia</span>
+          <span class="badge-pill">Cloud 24/7 • Privat</span>
+        </div>
+        <nav class="nav-links" aria-label="Navigasi bagian">
+          <a href="#bagian-tugas">Tugas</a>
+          <a href="#bagian-keuangan">Keuangan</a>
+          <a href="#bagian-ai">Nadia</a>
+          <button type="button" class="btn-quote" id="tombolKunci">Kunci</button>
+        </nav>
+      </div>
+    </header>
+
+    <main class="container main-content">
+      <!-- Hero & Ringkasan -->
+      <section class="hero">
+        <div class="hero-top">
+          <div class="hero-text">
+            <p class="eyebrow" id="sapaanWaktu">Ruang Kendali Harian</p>
+            <h1 id="judulHero">Atur tugas & keuanganmu dengan tenang.</h1>
+            <p class="subtitle" id="statusHarian">
+              Catat prioritas harian, pantau arus kas, dan manfaatkan asisten AI
+              lokal tanpa ribet.
+            </p>
+          </div>
+
+          <aside class="quote-card" aria-label="Quote motivasi">
+            <p class="quote-text" id="teksQuote"></p>
+            <div class="quote-footer">
+              <span class="quote-author" id="penulisQuote"></span>
+              <button type="button" class="btn-quote" id="tombolGantiQuote">
+                Ganti quote
+              </button>
+            </div>
+          </aside>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card kpi-primary">
+            <span class="kpi-label">Saldo Harian</span>
+            <strong class="kpi-value" id="saldoHarian">Rp 0</strong>
+            <span class="kpi-sub">Total Aset: <span id="totalSaldo">Rp 0</span></span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Dana Darurat</span>
+            <strong class="kpi-value kantong-darurat" id="saldoDarurat">Rp 0</strong>
+            <div class="progress-track" aria-hidden="true">
+              <div class="progress-fill progress-darurat" id="progressDarurat"></div>
+            </div>
+            <span class="kpi-sub" id="teksTargetDarurat">Target: belum diatur</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Investasi</span>
+            <strong class="kpi-value kantong-investasi" id="saldoInvestasi">Rp 0</strong>
+            <span class="kpi-sub">Alokasi aset investasi</span>
+          </div>
+          <div class="kpi-card" id="kartuProgres">
+            <span class="kpi-label">Progres Tugas</span>
+            <strong class="kpi-value" id="ringkasanTugas">0 / 0</strong>
+            <div class="progress-track" aria-hidden="true">
+              <div class="progress-fill" id="progressTugas"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Workspace 2 Kolom: Tugas & Keuangan -->
+      <div class="workspace-grid">
+        <!-- Bagian 1: Tugas -->
+        <section class="card" id="bagian-tugas">
+          <div class="card-header">
+            <div>
+              <h2>Tugasmu</h2>
+              <p class="card-desc">Fokus pada hal penting hari ini.</p>
+            </div>
+            <span class="count-pill" id="badgeJumlahTugas">0 tugas</span>
+          </div>
+
+          <div class="input-row">
+            <input
+              type="text"
+              id="inputTugas"
+              placeholder="Tulis tugas baru lalu tekan Enter..."
+              autocomplete="off"
+            />
+            <button class="btn btn-primary" id="tombolTambah">Tambah</button>
+          </div>
+
+          <ul class="item-list" id="daftarTugas"></ul>
+        </section>
+
+        <!-- Bagian 2: Keuangan -->
+        <section class="card" id="bagian-keuangan">
+          <div class="card-header">
+            <div>
+              <h2>Keuangan</h2>
+              <p class="card-desc">Catat setiap pemasukan dan pengeluaran.</p>
+            </div>
+            <span class="count-pill" id="badgeJumlahTransaksi">0 transaksi</span>
+          </div>
+
+          <div class="arus-kas-bar">
+            <span>Masuk: <strong class="masuk" id="totalMasuk">Rp 0</strong></span>
+            <span>Keluar: <strong class="keluar" id="totalKeluar">Rp 0</strong></span>
+          </div>
+
+          <div class="budget-box" id="kotakBudget">
+            <div class="budget-top">
+              <span class="budget-label">Budget Pengeluaran Bulan Ini</span>
+              <span class="budget-angka" id="teksBudget">Belum diatur</span>
+            </div>
+            <div class="progress-track" aria-hidden="true">
+              <div class="progress-fill" id="progressBudget"></div>
+            </div>
+          </div>
+
+          <div class="finance-form">
+            <div class="form-row-2">
+              <select id="tipeTransaksi" aria-label="Tipe transaksi">
+                <option value="keluar">Pengeluaran</option>
+                <option value="masuk">Pemasukan</option>
+                <option value="transfer">Pindah Kantong</option>
+              </select>
+              <input
+                type="number"
+                id="jumlahTransaksi"
+                placeholder="Jumlah (Rp)"
+                min="1"
+              />
+            </div>
+
+            <div class="form-row-2" id="rowNormal">
+              <select id="kantongTransaksi" aria-label="Kantong">
+                <option value="Harian">Kantong: Harian</option>
+                <option value="Dana Darurat">Kantong: Dana Darurat</option>
+                <option value="Investasi">Kantong: Investasi</option>
+              </select>
+              <select id="kategoriTransaksi" aria-label="Kategori transaksi">
+                <option value="Makan">Makan</option>
+                <option value="Transport">Transport</option>
+                <option value="Belanja">Belanja</option>
+                <option value="Tagihan">Tagihan</option>
+                <option value="Gaji">Gaji</option>
+                <option value="Lainnya">Lainnya</option>
+              </select>
+            </div>
+
+            <div class="form-row-2 hidden" id="rowTransfer">
+              <select id="dariKantong" aria-label="Dari kantong">
+                <option value="Harian">Dari: Harian</option>
+                <option value="Dana Darurat">Dari: Dana Darurat</option>
+                <option value="Investasi">Dari: Investasi</option>
+              </select>
+              <select id="keKantong" aria-label="Ke kantong">
+                <option value="Dana Darurat">Ke: Dana Darurat</option>
+                <option value="Investasi">Ke: Investasi</option>
+                <option value="Harian">Ke: Harian</option>
+              </select>
+            </div>
+
+            <div class="input-row">
+              <input
+                type="text"
+                id="catatanTransaksi"
+                placeholder="Catatan singkat..."
+                autocomplete="off"
+              />
+              <button class="btn btn-primary" id="tombolTambahTransaksi">
+                Simpan
+              </button>
+            </div>
+          </div>
+
+          <div class="filter-row">
+            <div class="filter-bar" id="filterKantong">
+              <button type="button" class="chip chip-active" data-filter="Semua">Semua</button>
+              <button type="button" class="chip" data-filter="Harian">Harian</button>
+              <button type="button" class="chip" data-filter="Dana Darurat">Dana Darurat</button>
+              <button type="button" class="chip" data-filter="Investasi">Investasi</button>
+            </div>
+            <select id="filterBulan" class="select-bulan" aria-label="Pilih bulan"></select>
+          </div>
+
+          <ul class="item-list transaksi-list" id="daftarTransaksi"></ul>
+        </section>
+      </div>
+
+      <!-- Bagian 3: Analisis Kategori, Target & Backup -->
+      <section class="card" id="bagian-analisis">
+        <div class="card-header">
+          <div>
+            <h2>Analisis & Pengaturan</h2>
+            <p class="card-desc">
+              Pantau pengeluaran per kategori, atur target finansial, dan backup
+              datamu kapan saja.
+            </p>
+          </div>
+        </div>
+
+        <div class="analisis-grid">
+          <!-- Grafik Donat & Ringkasan Kategori -->
+          <div class="ai-panel">
+            <h3>Pengeluaran per Kategori</h3>
+            <p class="panel-hint" id="subJudulKategori">
+              Menampilkan pengeluaran pada bulan terpilih.
+            </p>
+            <div class="donut-wrap">
+              <div class="donut-chart" id="grafikDonat" aria-label="Grafik pengeluaran per kategori">
+                <div class="donut-hole">
+                  <span class="donut-label">Total Keluar</span>
+                  <strong class="donut-total" id="totalDonat">Rp 0</strong>
+                </div>
+              </div>
+              <ul class="kategori-legend" id="daftarKategori"></ul>
+            </div>
+          </div>
+
+          <!-- Target Dana Darurat, Budget & Export/Backup -->
+          <div class="ai-panel">
+            <h3>Target & Backup Data</h3>
+            <p class="panel-hint">
+              Atur target tabungan & batas pengeluaran, lalu simpan salinan
+              datamu secara berkala.
+            </p>
+
+            <div class="target-form">
+              <label class="field-label">
+                <span>Target Dana Darurat (Rp)</span>
+                <input
+                  type="number"
+                  id="inputTargetDarurat"
+                  placeholder="Contoh: 15000000"
+                  min="0"
+                />
+              </label>
+              <label class="field-label">
+                <span>Batas Budget Bulanan (Rp)</span>
+                <input
+                  type="number"
+                  id="inputBudgetBulanan"
+                  placeholder="Contoh: 3000000"
+                  min="0"
+                />
+              </label>
+              <button class="btn btn-primary" id="tombolSimpanTarget">
+                Simpan Target & Budget
+              </button>
+            </div>
+
+            <div class="backup-actions">
+              <button type="button" class="btn btn-outline" id="tombolExportCSV">
+                Export Excel (CSV)
+              </button>
+              <button type="button" class="btn btn-outline" id="tombolBackupJSON">
+                Backup JSON
+              </button>
+              <button type="button" class="btn btn-outline" id="tombolRestoreJSON">
+                Restore JSON
+              </button>
+              <input
+                type="file"
+                id="inputRestoreFile"
+                accept=".json,application/json"
+                class="hidden"
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bagian 4: Asisten AI (Nadia) -->
+      <section class="card card-ai" id="bagian-ai">
+        <div class="card-header">
+          <div>
+            <div class="ai-title-row">
+              <h2>Nadia</h2>
+              <span class="badge-pill badge-ai">Asisten Pribadi • Cloudflare AI</span>
+            </div>
+            <p class="card-desc">
+              Bantu catat transaksi dengan bahasa sehari-hari dan rangkum tugas
+              serta keuanganmu.
+            </p>
+          </div>
+          <div class="gaya-ai-group" id="pilihGayaAI" aria-label="Gaya bahasa AI">
+            <button type="button" class="chip chip-active" data-gaya="santai">Santai</button>
+            <button type="button" class="chip" data-gaya="tegas">Tegas</button>
+            <button type="button" class="chip" data-gaya="ringkas">Ringkas</button>
+          </div>
+        </div>
+
+        <div class="ai-grid">
+          <!-- Sub-panel Catat Cepat -->
+          <div class="ai-panel">
+            <h3>Catat Transaksi Cepat</h3>
+            <p class="panel-hint">
+              Tulis kalimat biasa, AI akan otomatis memasukkannya ke daftar
+              keuangan.
+            </p>
+            <div class="input-row">
+              <input
+                type="text"
+                id="inputCatatAI"
+                placeholder="Contoh: tadi beli kopi 25 ribu"
+                autocomplete="off"
+              />
+              <button class="btn btn-primary" id="tombolCatatAI">Catat</button>
+            </div>
+            <div class="chip-group">
+              <button
+                type="button"
+                class="chip"
+                data-fill-catat="tadi beli kopi 25 ribu"
+              >
+                tadi beli kopi 25 ribu
+              </button>
+              <button
+                type="button"
+                class="chip"
+                data-fill-catat="sisihkan 500 ribu ke dana darurat"
+              >
+                sisihkan 500 rb ke darurat
+              </button>
+              <button
+                type="button"
+                class="chip"
+                data-fill-catat="pindah 300 ribu ke investasi"
+              >
+                pindah 300 rb ke investasi
+              </button>
+            </div>
+            <p class="status-box" id="statusCatatAI"></p>
+          </div>
+
+          <!-- Sub-panel Tanya & Ringkasan -->
+          <div class="ai-panel">
+            <h3>Tanya Tugas & Keuangan</h3>
+            <p class="panel-hint">
+              Hanya menjawab topik tugas & keuangan berdasarkan data di aplikasi
+              ini.
+            </p>
+            <div class="input-row">
+              <input
+                type="text"
+                id="inputTanyaAI"
+                placeholder="Tanya tentang tugas atau keuanganmu..."
+                autocomplete="off"
+              />
+              <button class="btn btn-primary" id="tombolTanyaAI">Tanya</button>
+            </div>
+            <div class="chip-group">
+              <button type="button" class="chip chip-action" id="tombolRingkasanAI">
+                Ringkasan Data
+              </button>
+              <button
+                type="button"
+                class="chip"
+                data-tanya="Pengeluaran terbesar saya di kategori apa?"
+              >
+                Pengeluaran terbesar?
+              </button>
+              <button
+                type="button"
+                class="chip"
+                data-tanya="Tugas apa saja yang belum selesai?"
+              >
+                Tugas belum selesai?
+              </button>
+              <button
+                type="button"
+                class="chip"
+                data-tanya="Roast pengeluaran keuangan saya bulan ini dengan gaya bercanda, lucu, akrab, tapi tetap perhatian dan kasih 1 saran hemat yang manis."
+              >
+                🔥 Roast Keuanganku
+              </button>
+            </div>
+            <div class="ai-response" id="jawabanAI">
+              Halo! Aku Nadia. Tanya apa saja tentang tugas atau keuanganmu di atas ya.
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="container">
+        Tracker Jossjiss • Data tersimpan lokal di browser & AI berjalan lokal via Ollama.
+      </div>
+    </footer>
+
+    <div class="toast hidden" id="toastNotif" role="status" aria-live="polite">
+      <span id="toastPesan"></span>
+      <button type="button" class="toast-undo hidden" id="toastUndo">Urungkan</button>
+    </div>
+
+    <script src="app.js"></script>
+  </body>
+</html>

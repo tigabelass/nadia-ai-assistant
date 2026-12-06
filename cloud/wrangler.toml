@@ -1,0 +1,23 @@
+name = "tracker-jossjiss"
+main = "src/worker.js"
+compatibility_date = "2025-10-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[ai]
+binding = "AI"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tracker-jossjiss-db"
+database_id = "77192fc0-a847-49c3-9211-a1defdcc9f46"
+
+# Jadwal pengingat Nadia (UTC -> WIB = UTC + 7):
+# 00:00 UTC = 07:00 WIB (Morning Planner + Auto To-Do)
+# 05:00 UTC = 12:00 WIB (Midday Habit Check)
+# 12:00 UTC = 19:00 WIB (Night Wrap-up + Conversation Digest + Ringkasan Mingguan)
+# */5 * * * * = Pengecek pengingat kustom per 5 menit (hening & 0 AI call jika kosong)
+[triggers]
+crons = ["0 0 * * *", "0 5 * * *", "0 12 * * *", "*/5 * * * *"]

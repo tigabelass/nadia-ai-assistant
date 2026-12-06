@@ -1,0 +1,32 @@
+# Secrets & environment variables
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+*.pem
+*.key
+
+# Personal data & local databases
+data.json
+*.sqlite
+*.db
+
+# Dependencies & caches
+node_modules/
+__pycache__/
+*.pyc
+
+# Build & deployment outputs
+.next/
+out/
+dist/
+build/
+.vercel/
+.wrangler/
+
+# Logs & OS junk
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

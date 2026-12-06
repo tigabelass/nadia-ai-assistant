@@ -1,0 +1,223 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-canvas: #f2f7f4;
+  --accent-pop: #10b981;
+  --accent-xp: #f59e0b;
+}
+
+html,
+body {
+  overflow-x: clip;
+  max-width: 100%;
+}
+
+body {
+  background-color: var(--bg-canvas);
+  background-image:
+    radial-gradient(at 0% 0%, rgba(52, 211, 153, 0.24) 0px, transparent 46%),
+    radial-gradient(at 100% 0%, rgba(251, 191, 36, 0.22) 0px, transparent 44%),
+    radial-gradient(at 85% 100%, rgba(56, 189, 248, 0.18) 0px, transparent 50%),
+    radial-gradient(at 15% 85%, rgba(244, 114, 182, 0.12) 0px, transparent 45%);
+  background-attachment: fixed;
+  min-height: 100vh;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+/* Midnight Arcade RPG Dark Mode */
+html[data-theme="dark"] body {
+  background-color: #090f14;
+  background-image:
+    radial-gradient(at 0% 0%, rgba(16, 185, 129, 0.16) 0px, transparent 48%),
+    radial-gradient(at 100% 0%, rgba(245, 158, 11, 0.13) 0px, transparent 45%),
+    radial-gradient(at 80% 100%, rgba(14, 165, 233, 0.14) 0px, transparent 50%);
+  color: #e2e8f0;
+}
+
+html[data-theme="dark"] .rpg-surface {
+  background-color: rgba(15, 23, 32, 0.86) !important;
+  border-color: rgba(51, 65, 85, 0.7) !important;
+  color: #f1f5f9;
+}
+
+html[data-theme="dark"] .rpg-surface-soft {
+  background-color: rgba(20, 31, 43, 0.85) !important;
+  border-color: rgba(51, 65, 85, 0.65) !important;
+}
+
+html[data-theme="dark"] .rpg-text-strong {
+  color: #f8fafc !important;
+}
+
+html[data-theme="dark"] .rpg-text-muted {
+  color: #94a3b8 !important;
+}
+
+html[data-theme="dark"] input,
+html[data-theme="dark"] select,
+html[data-theme="dark"] textarea {
+  background-color: rgba(15, 23, 32, 0.9) !important;
+  border-color: rgba(71, 85, 105, 0.7) !important;
+  color: #f1f5f9 !important;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Tactile Playful RPG Card Lift */
+.rpg-card {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease;
+}
+
+.rpg-card:hover {
+  transform: translateY(-2px);
+}
+
+.rpg-press:active {
+  transform: scale(0.97);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+.animate-float {
+  animation: floatSlow 4.5s ease-in-out infinite;
+}
+
+@keyframes xpPop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 14px) scale(0.8);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(-50%, -6px) scale(1.06);
+  }
+  80% {
+    opacity: 1;
+    transform: translate(-50%, -26px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -44px) scale(0.95);
+  }
+}
+
+.animate-xp-pop {
+  animation: xpPop 1.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes confettiBlast {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--tx), var(--ty), 0) rotate(var(--rot)) scale(0.6);
+  }
+}
+
+.animate-confetti {
+  animation: confettiBlast 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes shimmerMove {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.animate-shimmer {
+  animation: shimmerMove 2.6s ease-in-out infinite;
+}
+
+@keyframes heartbeat {
+  0%, 100% {
+    transform: scale(1);
+  }
+  20% {
+    transform: scale(1.22);
+  }
+  40% {
+    transform: scale(0.96);
+  }
+  60% {
+    transform: scale(1.16);
+  }
+}
+
+.animate-heartbeat {
+  animation: heartbeat 1.4s ease-in-out infinite;
+}
+
+@keyframes modalIn {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-modal-in {
+  animation: modalIn 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float,
+  .animate-xp-pop,
+  .animate-confetti,
+  .animate-shimmer,
+  .animate-heartbeat,
+  .animate-modal-in {
+    animation: none !important;
+  }
+}
+
+/* Custom scrollbar halus */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(18, 41, 34, 0.18);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(18, 41, 34, 0.34);
+}
