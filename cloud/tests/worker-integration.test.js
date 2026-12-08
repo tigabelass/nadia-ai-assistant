@@ -681,4 +681,78 @@ describe("worker integration: Telegram /kenalan, /tujuan, /jadwal, /rencana & /p
       ctx.restore();
     }
   });
+
+  it("Fitur #3 & #4: /eksperimen (usulan -> terima -> checkin) dan /riset + tool buat_riset_latar", async () => {
+    let call = 0;
+    const ctx = buatLingkungan({}, () => {
+      call += 1;
+      if (call === 1) {
+        return JSON.stringify({
+          judul: "Mulai kerja 10 menit lebih pagi",
+          hipotesis: "Biar fokus pagi lebih optimal dan tidur nggak kemalaman.",
+          metrik: "tugas_dan_tidur",
+        });
+      }
+      return JSON.stringify({
+        mood: "semangat",
+        aksi: [{ tool: "buat_riset_latar", topik: "SSD NVMe 1TB terbaik 2026", kirim_mode: "pagi" }],
+        ingat: [],
+        balasan: "Siap do, aku masukin antrean riset buat aku laporin besok pagi ya!",
+      });
+    });
+    try {
+      // 1. /eksperimen baru -> terima -> checkin
+      await worker.fetch(reqTelegram({ update_id: 9201, message: { chat: { id: 999 }, text: "/eksperimen baru" } }), ctx.env);
+      const expId = ctx.db.raw.eksperimen.aktif.id;
+      assert.equal(ctx.db.raw.eksperimen.aktif.status, "usulan");
+
+      await worker.fetch(
+        reqTelegram({
+          update_id: 9202,
+          callback_query: {
+            id: "cb_exp_acc",
+            from: { id: 999 },
+            message: { chat: { id: 999 } },
+            data: `exp:terima:${expId}`,
+          },
+        }),
+        ctx.env
+      );
+      assert.equal(ctx.db.raw.eksperimen.aktif.status, "berjalan");
+
+      await worker.fetch(
+        reqTelegram({
+          update_id: 9203,
+          callback_query: {
+            id: "cb_exp_chk",
+            from: { id: 999 },
+            message: { chat: { id: 999 } },
+            data: `exp:checkin:${expId}`,
+          },
+        }),
+        ctx.env
+      );
+      assert.equal(ctx.db.raw.eksperimen.aktif.hari_berhasil.length, 1);
+
+      // 2. /riset pagi & natural chat tool buat_riset_latar
+      await worker.fetch(
+        reqTelegram({ update_id: 9204, message: { chat: { id: 999 }, text: "/riset pagi perbandingan laptop 10 jutaan" } }),
+        ctx.env
+      );
+      assert.equal(ctx.db.raw.riset_antrean.length, 1);
+      assert.equal(ctx.db.raw.riset_antrean[0].kirim_mode, "pagi");
+
+      await worker.fetch(
+        reqTelegram({ update_id: 9205, message: { chat: { id: 999 }, text: "tolong riset SSD NVMe 1TB terbaik 2026, kabari besok pagi" } }),
+        ctx.env
+      );
+      assert.equal(ctx.db.raw.riset_antrean.length, 2);
+      assert.equal(ctx.db.raw.riset_antrean[1].topik, "SSD NVMe 1TB terbaik 2026");
+
+      await worker.fetch(reqTelegram({ update_id: 9206, message: { chat: { id: 999 }, text: "/riset" } }), ctx.env);
+      assert.match(ctx.telegramCalls.filter((c) => c.method === "sendMessage").pop().body.text, /Status Riset Latar Belakang/);
+    } finally {
+      ctx.restore();
+    }
+  });
 });
