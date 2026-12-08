@@ -4,29 +4,43 @@ import worker from "../src/worker.js";
 import { formatJamWIB, formatTanggalWIB } from "../src/modules/reminders.js";
 
 function buatFakeDB(initialData = null) {
-  let stored = initialData ? JSON.stringify(initialData) : null;
+  const store = new Map();
+  if (initialData) store.set("data", JSON.stringify(initialData));
   let writeCount = 0;
   return {
     get raw() {
-      return stored ? JSON.parse(stored) : null;
+      const v = store.get("data");
+      return v ? JSON.parse(v) : null;
     },
     get writes() {
       return writeCount;
     },
     prepare(sql) {
+      const execFirst = async (key = "data") => {
+        const val = store.get(key);
+        return val !== undefined ? { value: val } : null;
+      };
+      const execRun = async (key, val) => {
+        if (sql.includes("INSERT")) {
+          store.set(key, val);
+          writeCount += 1;
+        }
+        return { success: true };
+      };
       return {
         async first() {
-          if (!stored) return null;
-          return { value: stored };
+          return execFirst("data");
         },
-        bind(val) {
+        bind(...args) {
           return {
+            async first() {
+              return execFirst(args[0] || "data");
+            },
             async run() {
-              if (sql.includes("INSERT")) {
-                stored = val;
-                writeCount += 1;
+              if (sql.includes("VALUES ('data', ?)")) {
+                return execRun("data", args[0]);
               }
-              return { success: true };
+              return execRun(args[0], args[1]);
             },
           };
         },
@@ -530,6 +544,141 @@ describe("worker integration: Telegram /kenalan, /tujuan, /jadwal, /rencana & /p
       } finally {
         ctx.restore();
       }
+    }
+  });
+
+  it("Tahap 1: rate-limit PIN lockout 429, idempotensi update_id, /undo, dan konfirmasi nominal besar", async () => {
+    const ctx = buatLingkungan({}, () =>
+      JSON.stringify({
+        mood: "semangat",
+        aksi: [
+          {
+            tool: "catat_transaksi",
+            tipe: "keluar",
+            jumlah: 750000,
+            kategori: "Belanja",
+            kantong: "Harian",
+            catatan: "sepatu baru",
+          },
+        ],
+        ingat: [],
+        balasan: "Wih belanja besar nih, konfirmasi dulu ya!",
+      })
+    );
+    try {
+      // 1. Rate-limit PIN di /api/auth (5x salah -> 429)
+      for (let i = 0; i < 4; i++) {
+        const res = await worker.fetch(
+          new Request("https://worker.test/api/auth", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "CF-Connecting-IP": "10.0.0.1" },
+            body: JSON.stringify({ pin: "0000" }),
+          }),
+          ctx.env
+        );
+        assert.equal(res.status, 401);
+      }
+      const locked = await worker.fetch(
+        new Request("https://worker.test/api/auth", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "CF-Connecting-IP": "10.0.0.1" },
+          body: JSON.stringify({ pin: "0000" }),
+        }),
+        ctx.env
+      );
+      assert.equal(locked.status, 429);
+
+      // 2. Transaksi nominal besar (>= 500rb) menunggu konfirmasi inline (belum masuk transaksi)
+      await worker.fetch(
+        reqTelegram({ update_id: 9001, message: { chat: { id: 999 }, text: "beli sepatu baru 750rb" } }),
+        ctx.env
+      );
+      assert.equal((ctx.db.raw?.transaksi || []).length, 0);
+      assert.equal((ctx.db.raw?.pending_konfirmasi || []).length, 1);
+      const pendingId = ctx.db.raw.pending_konfirmasi[0].id;
+
+      // 3. Idempotensi update_id: kirim ulang update_id 9001 harus diabaikan total
+      const msgCountBefore = ctx.telegramCalls.length;
+      await worker.fetch(
+        reqTelegram({ update_id: 9001, message: { chat: { id: 999 }, text: "beli sepatu baru 750rb" } }),
+        ctx.env
+      );
+      assert.equal(ctx.telegramCalls.length, msgCountBefore);
+
+      // 4. Klik tombol konfirmasi -> baru masuk transaksi
+      await worker.fetch(
+        reqTelegram({
+          update_id: 9002,
+          callback_query: {
+            id: "cb_konfirm",
+            from: { id: 999 },
+            message: { chat: { id: 999 } },
+            data: `konfirm:ya:${pendingId}`,
+          },
+        }),
+        ctx.env
+      );
+      assert.equal((ctx.db.raw?.transaksi || []).length, 1);
+      assert.equal(ctx.db.raw.transaksi[0].jumlah, 750000);
+
+      // 5. /undo membatalkan transaksi terakhir
+      await worker.fetch(
+        reqTelegram({ update_id: 9003, message: { chat: { id: 999 }, text: "/undo" } }),
+        ctx.env
+      );
+      assert.equal((ctx.db.raw?.transaksi || []).length, 0);
+    } finally {
+      ctx.restore();
+    }
+  });
+
+  it("Tahap 2: /budget, /prediksi, /cocok, /pecah, /hariberat, /freeze, /senyap, dan /privasi kesehatan mati", async () => {
+    const ctx = buatLingkungan(
+      {
+        tugas: [
+          { id: 1, teks: "Tugas 1", deadline: "2026-12-01", selesai: false },
+          { id: 2, teks: "Tugas 2", selesai: false },
+        ],
+        transaksi: [
+          { id: Date.now(), tipe: "masuk", jumlah: 2000000, kategori: "Gaji", kantong: "Harian" },
+        ],
+      },
+      () => '["Langkah 1 riset cepat (15m)","Langkah 2 kerjakan inti (25m)","Langkah 3 review akhir (15m)"]'
+    );
+    try {
+      await worker.fetch(reqTelegram({ update_id: 9101, message: { chat: { id: 999 }, text: "/budget Makan 500rb" } }), ctx.env);
+      assert.equal(ctx.db.raw.pengaturan.budgetKategori.Makan, 500000);
+
+      await worker.fetch(reqTelegram({ update_id: 9102, message: { chat: { id: 999 }, text: "/prediksi" } }), ctx.env);
+      assert.match(ctx.telegramCalls.filter((c) => c.method === "sendMessage").pop().body.text, /Prediksi Saldo Sampai Gajian/);
+
+      await worker.fetch(reqTelegram({ update_id: 9103, message: { chat: { id: 999 }, text: "/pecah Bikin portofolio" } }), ctx.env);
+      assert.match(ctx.telegramCalls.filter((c) => c.method === "sendMessage").pop().body.text, /Langkah 1 riset cepat/);
+
+      await worker.fetch(reqTelegram({ update_id: 9104, message: { chat: { id: 999 }, text: "/hariberat" } }), ctx.env);
+      assert.ok(ctx.db.raw.mode_hari_berat_tgl);
+
+      await worker.fetch(reqTelegram({ update_id: 9105, message: { chat: { id: 999 }, text: "/freeze" } }), ctx.env);
+      assert.equal(ctx.db.raw.streak.freeze_terpakai, 1);
+
+      await worker.fetch(reqTelegram({ update_id: 9106, message: { chat: { id: 999 }, text: "/senyap 22:00-06:00" } }), ctx.env);
+      assert.equal(ctx.db.raw.pengaturan.jamSenyap.aktif, true);
+
+      // Matikan sync kesehatan via /privasi -> POST /api/kesehatan diabaikan
+      await worker.fetch(reqTelegram({ update_id: 9107, message: { chat: { id: 999 }, text: "/privasi kesehatan mati" } }), ctx.env);
+      assert.equal(ctx.db.raw.privasi.kesehatan_aktif, false);
+      const healthRes = await worker.fetch(
+        new Request("https://worker.test/api/kesehatan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Admin-Pin": "1234" },
+          body: JSON.stringify({ daily_totals: [{ date: "2026-12-08", steps: 9000 }] }),
+        }),
+        ctx.env
+      );
+      const healthBody = await healthRes.json();
+      assert.equal(healthBody.diabaikan, true);
+    } finally {
+      ctx.restore();
     }
   });
 });

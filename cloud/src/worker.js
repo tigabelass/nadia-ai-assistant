@@ -56,6 +56,40 @@ import {
   generateQuotesMingguan,
   pilihQuoteHariIni,
 } from "./modules/quotes.js";
+import {
+  ambilIpKlien,
+  cekRateLimitPin,
+  catatGagalPin,
+  resetGagalPin,
+  cekDanTandaiUpdateTelegram,
+  normalisasiStateKeamanan,
+  catatRiwayatAksi,
+  eksekusiUndoAksi,
+  buatTombolUndo,
+  butuhKonfirmasiTransaksi,
+  simpanPendingKonfirmasi,
+  ambilDanHapusPendingKonfirmasi,
+  buatTombolKonfirmasi,
+  catatLogError,
+  bacaLogError,
+  kelolaFiturPrivasi,
+} from "./modules/safety-reliability.js";
+import {
+  aturBudgetKategori,
+  cekPeringatanBudgetKategori,
+  formatRingkasanBudgetKategori,
+  hitungPrediksiGajian,
+  formatPrediksiGajian,
+  hitungSelisihSaldo,
+  bangunPromptPecahTugas,
+  parseLangkahKecil,
+  deteksiHariBerat,
+  saringTugasHariBerat,
+  aktifkanStreakFreeze,
+  apakahStreakTerlindungiFreeze,
+  aturJamSenyap,
+  sedangModeSenyap,
+} from "./modules/finance-wellbeing.js";
 
 const NAMA_ASISTEN = "Nadia";
 const NAMA_USER_DEFAULT = "Aldo";
@@ -257,11 +291,14 @@ function catatAktivitasStreak(data, bonusXp = 10) {
   const s = data.streak || { hari: 0, terakhir: "", xp: 0, terbaik: 0 };
   const hariIni = tanggalISO_WIB(0);
   const kemarin = tanggalISO_WIB(-1);
+  const duaHariLalu = tanggalISO_WIB(-2);
   const levelLama = Math.floor((s.xp || 0) / 100) + 1;
 
   let pesanSpesial = "";
   if (s.terakhir !== hariIni) {
-    s.hari = s.terakhir === kemarin ? (s.hari || 0) + 1 : 1;
+    const lanjut =
+      s.terakhir === kemarin || apakahStreakTerlindungiFreeze(s, kemarin, duaHariLalu);
+    s.hari = lanjut ? (s.hari || 0) + 1 : 1;
     s.terakhir = hariIni;
     s.terbaik = Math.max(s.terbaik || 0, s.hari);
     if ([3, 7, 14, 30].includes(s.hari)) {
@@ -379,6 +416,8 @@ async function bacaData(env) {
     skills: {},
     pengaturan: { targetDarurat: 0, budgetBulanan: 0 },
     quotes: normalisasiQuotes(null),
+    mode_hari_berat_tgl: "",
+    ...normalisasiStateKeamanan({}),
     ...defaultExt,
   };
   const row = await env.DB.prepare("SELECT value FROM app_state WHERE key = 'data'").first();
@@ -410,6 +449,8 @@ async function bacaData(env) {
     skills: parsed.skills || {},
     pengaturan: parsed.pengaturan || { targetDarurat: 0, budgetBulanan: 0 },
     quotes: normalisasiQuotes(parsed.quotes),
+    mode_hari_berat_tgl: String(parsed.mode_hari_berat_tgl || "").slice(0, 20),
+    ...normalisasiStateKeamanan(parsed),
     ...ext,
   };
 }
@@ -432,6 +473,13 @@ async function simpanData(env, dataBaru) {
     skills: dataBaru.skills ?? lama.skills,
     pengaturan: dataBaru.pengaturan ?? lama.pengaturan,
     quotes: dataBaru.quotes !== undefined ? normalisasiQuotes(dataBaru.quotes) : lama.quotes,
+    mode_hari_berat_tgl:
+      dataBaru.mode_hari_berat_tgl !== undefined
+        ? String(dataBaru.mode_hari_berat_tgl || "").slice(0, 20)
+        : lama.mode_hari_berat_tgl,
+    riwayat_aksi: dataBaru.riwayat_aksi ?? lama.riwayat_aksi,
+    pending_konfirmasi: dataBaru.pending_konfirmasi ?? lama.pending_konfirmasi,
+    privasi: dataBaru.privasi ?? lama.privasi,
     profil: dataBaru.profil ?? lama.profil,
     tujuan: dataBaru.tujuan ?? lama.tujuan,
     jadwal: dataBaru.jadwal ?? lama.jadwal,
@@ -911,8 +959,10 @@ async function eksekusiAksiAgent(env, data, daftarAksi, teksAsli) {
   const uiCards = [];
   const hasilRefleksi = [];
   let pesanKeputusan = "";
+  let aksiTerakhir = null;
+  let pendingKonfirmasi = null;
   if (!Array.isArray(daftarAksi) || daftarAksi.length === 0) {
-    return { logAksi, uiCards, pesanKeputusan, hasilRefleksi };
+    return { logAksi, uiCards, pesanKeputusan, hasilRefleksi, aksiTerakhir, pendingKonfirmasi };
   }
 
   const bisaCatat = bolehCatatDariPesan(teksAsli);
@@ -935,6 +985,11 @@ async function eksekusiAksiAgent(env, data, daftarAksi, teksAsli) {
         const tugasBaru = { id: Date.now() + logAksi.length, teks: nama, selesai: false };
         if (dl) tugasBaru.deadline = dl;
         data.tugas.push(tugasBaru);
+        aksiTerakhir = catatRiwayatAksi(data, {
+          jenis: "tugas",
+          item_id: tugasBaru.id,
+          ringkas: `Tugas: ${nama}`,
+        });
         logAksi.push(`📝 Tugas ditambahkan: ${nama}${labelDeadline(dl)}`);
       }
     } else if (tool === "selesaikan_kuis") {
@@ -977,14 +1032,29 @@ async function eksekusiAksiAgent(env, data, daftarAksi, teksAsli) {
         tanggal: tanggalWIB(),
         bulan: bulanWIB(),
       };
+      if (butuhKonfirmasiTransaksi(jumlah, data, "chat")) {
+        pendingKonfirmasi = simpanPendingKonfirmasi(data, { jenis: "transaksi", item });
+        const tanda = tipe === "masuk" ? "+" : "-";
+        logAksi.push(
+          `⏳ Nominal gede nih (${tanda}${formatRupiah(jumlah)} • ${catatan} [${kategori} • ${kantong}]). Klik tombol di bawah buat konfirmasi ya do!`
+        );
+        continue;
+      }
       data.transaksi.push(item);
       const spesial = catatAktivitasStreak(data, 10);
       const tanda = tipe === "masuk" ? "+" : "-";
+      aksiTerakhir = catatRiwayatAksi(data, {
+        jenis: "transaksi",
+        item_id: item.id,
+        ringkas: `[${kategori} • ${kantong}] ${tanda}${formatRupiah(jumlah)} - ${catatan}`,
+      });
       logAksi.push(`💸 Tercatat: [${kategori} • ${kantong}] ${tanda}${formatRupiah(jumlah)} - ${catatan} (+10 XP)`);
       const perhatian = komentarPerhatianTransaksi(item, data);
       if (perhatian && (perhatian.includes("⚠️") || perhatian.includes("💛"))) {
         logAksi.push(perhatian);
       }
+      const warnKat = cekPeringatanBudgetKategori(item, data.transaksi, data.pengaturan, bulanWIB());
+      if (warnKat) logAksi.push(warnKat);
       if (spesial) logAksi.push(spesial);
     } else if (tool === "pindah_kantong") {
       if (!bisaCatat) {
@@ -1008,8 +1078,20 @@ async function eksekusiAksiAgent(env, data, daftarAksi, teksAsli) {
         tanggal: tanggalWIB(),
         bulan: bulanWIB(),
       };
+      if (butuhKonfirmasiTransaksi(jumlah, data, "chat")) {
+        pendingKonfirmasi = simpanPendingKonfirmasi(data, { jenis: "transfer", item });
+        logAksi.push(
+          `⏳ Konfirmasi pindah kantong: ${dari} → ${ke} sebesar ${formatRupiah(jumlah)}. Klik tombol di bawah buat lanjut ya do!`
+        );
+        continue;
+      }
       data.transaksi.push(item);
       const spesial = catatAktivitasStreak(data, 25);
+      aksiTerakhir = catatRiwayatAksi(data, {
+        jenis: "transaksi",
+        item_id: item.id,
+        ringkas: `Pindah ${dari} → ${ke} (${formatRupiah(jumlah)})`,
+      });
       logAksi.push(`⇄ Pindah Kantong: ${dari} → ${ke} (${formatRupiah(jumlah)}) (+25 XP)`);
       if (spesial) logAksi.push(spesial);
     } else if (tool === "buat_misi") {
@@ -1136,7 +1218,7 @@ async function eksekusiAksiAgent(env, data, daftarAksi, teksAsli) {
     }
   }
 
-  return { logAksi, uiCards, pesanKeputusan, hasilRefleksi };
+  return { logAksi, uiCards, pesanKeputusan, hasilRefleksi, aksiTerakhir, pendingKonfirmasi };
 }
 
 async function prosesAgentNadia(env, pesanUser, data, gaya = "santai", bolehAksi = true) {
@@ -1264,9 +1346,16 @@ async function prosesAgentNadia(env, pesanUser, data, gaya = "santai", bolehAksi
 
   if (!jawaban) jawaban = "Oke siap, udah aku beresin ya Aldo!";
 
-  const { logAksi, uiCards, pesanKeputusan, hasilRefleksi } = bolehAksi
+  const { logAksi, uiCards, pesanKeputusan, hasilRefleksi, aksiTerakhir, pendingKonfirmasi } = bolehAksi
     ? await eksekusiAksiAgent(env, data, aksi, pesanUser)
-    : { logAksi: [], uiCards: [], pesanKeputusan: "", hasilRefleksi: [] };
+    : {
+        logAksi: [],
+        uiCards: [],
+        pesanKeputusan: "",
+        hasilRefleksi: [],
+        aksiTerakhir: null,
+        pendingKonfirmasi: null,
+      };
 
   // 2-Step ReAct Reflection: jika ada data live dari tool (Web Search / BTC / Simulasi),
   // Nadia baca dulu hasilnya lalu merangkai balasan yang benar-benar nyambung & cerdas!
@@ -1297,7 +1386,7 @@ async function prosesAgentNadia(env, pesanUser, data, gaya = "santai", bolehAksi
 
   tambahMemoriUnik(data, memoriBaru);
 
-  return { jawaban, mood, logAksi, uiCards, pesanKeputusan };
+  return { jawaban, mood, logAksi, uiCards, pesanKeputusan, aksiTerakhir, pendingKonfirmasi };
 }
 
 async function buatSesiBelajar(env, data, topikInput) {
@@ -1781,6 +1870,12 @@ async function tanganiPesanTelegram(env, chatId, teks, fromId = chatId) {
         "- /putuskan <dilema> — bantu ambil keputusan berdasarkan datamu\n" +
         "- /cari <pertanyaan> — cari info terbaru langsung lewat Google Search\n" +
         "- /quote [baru] — quote fresh edisi minggu ini (auto-update tiap minggu!)\n" +
+        "- /undo — batalin transaksi/tugas terakhir yang baru dicatet\n" +
+        "- /budget [kat nominal | gajian tgl] & /prediksi — budget kategori & estimasi sampai gajian\n" +
+        "- /cocok <saldo> — cocokin saldo asli dompet sama catatan Nadia\n" +
+        "- /pecah <tugas> — pecah tugas besar jadi langkah kecil 15-30 menit\n" +
+        "- /hariberat, /freeze, /senyap — mode hari capek, lindungi streak, & jam senyap\n" +
+        "- /privasi & /errorlog — kontrol fitur privasi, hapus data aman, & log error\n" +
         "- /otak — cek status otak AI Nadia (Gemini / Cloudflare fallback)\n" +
         "- /belajar [topik] — belajar coding santai + kuis berhadiah +20 XP\n" +
         "- /quest & /skills — Misi RPG & Skill Tree kamu\n" +
@@ -1789,6 +1884,210 @@ async function tanganiPesanTelegram(env, chatId, teks, fromId = chatId) {
         "- Cukup ngobrol biasa aja buat atur jadwal, tujuan, tugas, keputusan, & uang sekaligus!",
       buatTombolTelegram(belum, true)
     );
+    return;
+  }
+
+  if (cmd === "/undo") {
+    const data = await bacaData(env);
+    const res = eksekusiUndoAksi(data);
+    if (res.ok) await simpanData(env, data);
+    await kirimPesanTelegram(env.TELEGRAM_BOT_TOKEN, chatId, res.pesan);
+    return;
+  }
+
+  if (cmd === "/privasi") {
+    const data = await bacaData(env);
+    const res = kelolaFiturPrivasi(data, arg);
+    if (res.butuhKonfirmasiHapus) {
+      const pending = simpanPendingKonfirmasi(data, { jenis: "hapus_semua" });
+      await simpanData(env, { pending_konfirmasi: data.pending_konfirmasi });
+      await kirimPesanTelegram(
+        env.TELEGRAM_BOT_TOKEN,
+        chatId,
+        res.pesan,
+        buatTombolKonfirmasi(pending.id, "⚠️ Ya, Hapus Semua")
+      );
+      return;
+    }
+    if (res.ok && arg.trim()) {
+      await simpanData(env, data);
+    }
+    await kirimPesanTelegram(env.TELEGRAM_BOT_TOKEN, chatId, res.pesan);
+    return;
+  }
+
+  if (cmd === "/errorlog") {
+    const logs = await bacaLogError(env, 5);
+    if (!logs.length) {
+      await kirimPesanTelegram(env.TELEGRAM_BOT_TOKEN, chatId, "✅ Belum ada error tercatat — semua sistem Nadia aman terkendali!");
+      return;
+    }
+    const baris = logs.map((l, i) => `${i + 1}. [${l.waktu}] (${l.sumber}) ${l.pesan}`).join("\n");
+    await kirimPesanTelegram(env.TELEGRAM_BOT_TOKEN, chatId, `🛠️ 5 Log Error Terbaru:\n${baris}`);
+    return;
+  }
+
+  if (cmd === "/budget") {
+    const data = await bacaData(env);
+    if (!arg.trim()) {
+      await kirimPesanTelegram(
+        env.TELEGRAM_BOT_TOKEN,
+        chatId,
+        formatRingkasanBudgetKategori(data.transaksi, data.pengaturan, bulanWIB())
+      );
+      return;
+    }
+    const res = aturBudgetKategori(data, arg);
+    if (res.ok) {
+      await simpanData(env, { pengaturan: data.pengaturan });
+      await kirimPesanTelegram(env.TELEGRAM_BOT_TOKEN, chatId, res.pesan);
+    } else {
+      await kirimPesanTelegram(
+        env.TELEGRAM_BOT_TOKEN,
+        chatId,
+        res.pesan || formatRingkasanBudgetKategori(data.transaksi, data.pengaturan, bulanWIB())
+      );
+    }
+    return;
+  }
+
+  if (cmd === "/prediksi") {
+    const data = await bacaData(env);
+    const { saldo } = hitungSaldoKantong(data.transaksi);
+    const pred = hitungPrediksiGajian(data.transaksi, saldo.Harian, data.pengaturan, waktuWIB());
+    await kirimPesanTelegram(env.TELEGRAM_BOT_TOKEN, chatId, formatPrediksiGajian(pred));
+    return;
+  }
+
+  if (cmd === "/cocok") {
+    if (!arg.trim()) {
+      await kirimPesanTelegram(
+        env.TELEGRAM_BOT_TOKEN,
+        chatId,
+        "Contoh: /cocok 1.250.000 atau /cocok 850rb\nNanti aku bandingin sama saldo Kantong Harian di catatanku!"
+      );
+      return;
+    }
+    const data = await bacaData(env);
+    const { saldo } = hitungSaldoKantong(data.transaksi);
+    const hasil = hitungSelisihSaldo(saldo.Harian, arg);
+    if (hasil.cocok) {
+      await kirimPesanTelegram(
+        env.TELEGRAM_BOT_TOKEN,
+        chatId,
+        `✅ Mantap! Saldo Kantong Harianmu (${formatRupiah(hasil.saldoTercatat)}) udah 100% cocok sama saldo asli!`
+      );
+      return;
+    }
+    const pending = simpanPendingKonfirmasi(data, {
+      jenis: "cocok_saldo",
+      item: {
+        id: Date.now(),
+        tipe: hasil.tipePenyesuaian,
+        jumlah: hasil.jumlahPenyesuaian,
+        kategori: "Lainnya",
+        kantong: "Harian",
+        catatan: `Penyesuaian saldo asli (${formatRupiah(hasil.saldoAsli)})`,
+        tanggal: tanggalWIB(),
+        bulan: bulanWIB(),
+      },
+    });
+    await simpanData(env, { pending_konfirmasi: data.pending_konfirmasi });
+    const arah = hasil.selisih > 0 ? `+${formatRupiah(hasil.selisih)} (lebih banyak di asli)` : `-${formatRupiah(Math.abs(hasil.selisih))} (ada yg belum kecatet)`;
+    await kirimPesanTelegram(
+      env.TELEGRAM_BOT_TOKEN,
+      chatId,
+      `🔍 Cek Cocok Saldo Kantong Harian:\n` +
+        `- Catatan Nadia: ${formatRupiah(hasil.saldoTercatat)}\n` +
+        `- Saldo asli kamu: ${formatRupiah(hasil.saldoAsli)}\n` +
+        `- Selisih: ${arah}\n\n` +
+        `Mau aku bikin transaksi penyesuaian otomatis biar pas?`,
+      buatTombolKonfirmasi(pending.id, "✅ Ya, Sesuaikan Saldo")
+    );
+    return;
+  }
+
+  if (cmd === "/pecah") {
+    const namaTugas = arg.trim();
+    if (!namaTugas) {
+      await kirimPesanTelegram(
+        env.TELEGRAM_BOT_TOKEN,
+        chatId,
+        "Contoh: /pecah Bikin portofolio website pribadi\nNanti aku pecah jadi 3-5 langkah kecil 15-30 menit biar nggak mager mulai!"
+      );
+      return;
+    }
+    await kirimStatusMengetik(env.TELEGRAM_BOT_TOKEN, chatId);
+    const data = await bacaData(env);
+    let langkah = [];
+    try {
+      const raw = await panggilAI(env, bangunPromptPecahTugas(namaTugas), {
+        mode: "json",
+        temperature: 0.5,
+        maxTokens: 320,
+      });
+      langkah = parseLangkahKecil(raw, namaTugas);
+    } catch {
+      langkah = parseLangkahKecil("", namaTugas);
+    }
+    const pending = simpanPendingKonfirmasi(data, {
+      jenis: "pecah_tugas",
+      judul: namaTugas,
+      langkah,
+    });
+    await simpanData(env, { pending_konfirmasi: data.pending_konfirmasi });
+    const daftar = langkah.map((l, i) => `${i + 1}. ${l}`).join("\n");
+    await kirimPesanTelegram(
+      env.TELEGRAM_BOT_TOKEN,
+      chatId,
+      `🧩 Pecahan langkah kecil untuk "${namaTugas}":\n\n${daftar}\n\nMau langsung aku masukin semua ke daftar tugasmu?`,
+      buatTombolKonfirmasi(pending.id, "✅ Masukkan ke Tugas")
+    );
+    return;
+  }
+
+  if (cmd === "/hariberat") {
+    const data = await bacaData(env);
+    const hariIni = tanggalISO_WIB(0);
+    const matikan = /^(mati|off|normal|selesai)$/i.test(arg.trim());
+    if (matikan) {
+      data.mode_hari_berat_tgl = "";
+      await simpanData(env, { mode_hari_berat_tgl: "" });
+      await kirimPesanTelegram(env.TELEGRAM_BOT_TOKEN, chatId, "💪 Mode Hari Berat dimatiin — balik ke mode normal ya do!");
+      return;
+    }
+    data.mode_hari_berat_tgl = hariIni;
+    await simpanData(env, { mode_hari_berat_tgl: hariIni });
+    const top3 = saringTugasHariBerat(data.tugas, hariIni, 3);
+    const list = top3.length
+      ? top3.map((t, i) => `${i + 1}. ${t.teks}${labelDeadline(t.deadline)}`).join("\n")
+      : "Nggak ada tugas mendesak hari ini — fokus istirahat aja dulu ya!";
+    await kirimStikerTelegram(env, chatId, "peduli");
+    await kirimPesanTelegram(
+      env.TELEGRAM_BOT_TOKEN,
+      chatId,
+      `🫂 Mode Hari Berat AKTIF buat hari ini!\nNggak usah maksain semua beres ya do — cukup fokus 1-3 hal paling penting ini aja dulu:\n\n${list}\n\n(Ketik /freeze kalau sekalian mau lindungin streak hari ini, atau /hariberat mati buat balik normal.)`,
+      buatTombolTelegram(top3)
+    );
+    return;
+  }
+
+  if (cmd === "/freeze") {
+    const data = await bacaData(env);
+    const res = aktifkanStreakFreeze(data, tanggalISO_WIB(0), bulanWIB());
+    if (res.ok) await simpanData(env, { streak: data.streak });
+    await kirimStikerTelegram(env, chatId, res.ok ? "peduli" : "mikir");
+    await kirimPesanTelegram(env.TELEGRAM_BOT_TOKEN, chatId, res.pesan);
+    return;
+  }
+
+  if (cmd === "/senyap") {
+    const data = await bacaData(env);
+    const res = aturJamSenyap(data, arg);
+    if (res.ok && arg.trim()) {
+      await simpanData(env, { pengaturan: data.pengaturan });
+    }
+    await kirimPesanTelegram(env.TELEGRAM_BOT_TOKEN, chatId, res.pesan);
     return;
   }
 
@@ -2412,13 +2711,8 @@ async function tanganiPesanTelegram(env, chatId, teks, fromId = chatId) {
 
   // Jalankan Otak Agentic Nadia (dengan pengaman jika kuota AI habis!)
   try {
-    const { jawaban, mood, logAksi, pesanKeputusan } = await prosesAgentNadia(
-      env,
-      teks,
-      data,
-      "santai",
-      true
-    );
+    const { jawaban, mood, logAksi, pesanKeputusan, aksiTerakhir, pendingKonfirmasi } =
+      await prosesAgentNadia(env, teks, data, "santai", true);
 
     const jawabanUntukRiwayat = pesanKeputusan ? `${jawaban}\n${pesanKeputusan}` : jawaban;
     data.riwayat_chat = [
@@ -2440,9 +2734,16 @@ async function tanganiPesanTelegram(env, chatId, teks, fromId = chatId) {
       bagianPesan.push(`⚡ Aksi ${NAMA_ASISTEN}:\n${logAksi.join("\n")}`);
     }
 
+    const tombolBalas = pendingKonfirmasi
+      ? buatTombolKonfirmasi(pendingKonfirmasi.id)
+      : aksiTerakhir
+        ? buatTombolUndo(aksiTerakhir)
+        : null;
+
     await kirimStikerTelegram(env, chatId, mood);
-    await kirimPesanTelegram(env.TELEGRAM_BOT_TOKEN, chatId, bagianPesan.join("\n\n"));
+    await kirimPesanTelegram(env.TELEGRAM_BOT_TOKEN, chatId, bagianPesan.join("\n\n"), tombolBalas);
   } catch (err) {
+    await catatLogError(env, "telegram_chat", err);
     await kirimPesanTelegram(
       env.TELEGRAM_BOT_TOKEN,
       chatId,
@@ -2580,6 +2881,120 @@ async function tanganiCallbackTelegram(env, cb) {
         "Rebahan atau chill dulu bentar yuk, minum air putih, tarik napas pelan. " +
         "Nggak harus semua beres hari ini kok — kamu udah keren banget udah bertahan sampai sekarang. Nanti kalo udah enakan baru kita gas lagi pelan-pelan ya!"
     );
+  } else if (dataCb.startsWith("undo:")) {
+    const undoId = dataCb.slice("undo:".length);
+    const data = await bacaData(env);
+    const res = eksekusiUndoAksi(data, undoId);
+    if (res.ok) await simpanData(env, data);
+    await kirimPesanTelegram(env.TELEGRAM_BOT_TOKEN, chatId, res.pesan);
+  } else if (dataCb.startsWith("konfirm:batal:")) {
+    const pid = dataCb.slice("konfirm:batal:".length);
+    const data = await bacaData(env);
+    ambilDanHapusPendingKonfirmasi(data, pid);
+    await simpanData(env, { pending_konfirmasi: data.pending_konfirmasi });
+    await kirimPesanTelegram(env.TELEGRAM_BOT_TOKEN, chatId, "❌ Oke siap, aksinya udah aku batalin ya do — nggak ada yang berubah!");
+  } else if (dataCb.startsWith("konfirm:ya:")) {
+    const pid = dataCb.slice("konfirm:ya:".length);
+    const data = await bacaData(env);
+    const pending = ambilDanHapusPendingKonfirmasi(data, pid);
+    if (!pending) {
+      await kirimPesanTelegram(env.TELEGRAM_BOT_TOKEN, chatId, "Konfirmasi ini udah diproses sebelumnya ya do.");
+      return;
+    }
+    if (pending.kadaluarsa) {
+      await simpanData(env, { pending_konfirmasi: data.pending_konfirmasi });
+      await kirimPesanTelegram(env.TELEGRAM_BOT_TOKEN, chatId, "⏳ Konfirmasi udah kadaluarsa (>30 menit). Kirim ulang aja kalau masih mau disimpan ya do!");
+      return;
+    }
+
+    if (pending.jenis === "transaksi" || pending.jenis === "struk" || pending.jenis === "cocok_saldo") {
+      const item = pending.item;
+      data.transaksi.push(item);
+      const spesial = pending.jenis === "cocok_saldo" ? "" : catatAktivitasStreak(data, 10);
+      const tanda = item.tipe === "masuk" ? "+" : "-";
+      const aksiBaru = catatRiwayatAksi(data, {
+        jenis: "transaksi",
+        item_id: item.id,
+        ringkas: `[${item.kategori} • ${item.kantong}] ${tanda}${formatRupiah(item.jumlah)} - ${item.catatan}`,
+      });
+      await simpanData(env, data);
+      const perhatian = komentarPerhatianTransaksi(item, data);
+      const warnKat = cekPeringatanBudgetKategori(item, data.transaksi, data.pengaturan, bulanWIB());
+      await kirimStikerTelegram(env, chatId, "senang");
+      await kirimPesanTelegram(
+        env.TELEGRAM_BOT_TOKEN,
+        chatId,
+        `✅ Dikonfirmasi & tersimpan!\n💸 [${item.kategori} • ${item.kantong}] ${tanda}${formatRupiah(item.jumlah)} - ${item.catatan}` +
+          (warnKat ? `\n\n${warnKat}` : "") +
+          (perhatian ? `\n\n${perhatian}` : "") +
+          (spesial ? `\n\n${spesial}` : ""),
+        buatTombolUndo(aksiBaru)
+      );
+    } else if (pending.jenis === "transfer") {
+      const item = pending.item;
+      data.transaksi.push(item);
+      const spesial = catatAktivitasStreak(data, 25);
+      const aksiBaru = catatRiwayatAksi(data, {
+        jenis: "transaksi",
+        item_id: item.id,
+        ringkas: `Pindah ${item.dari} → ${item.ke} (${formatRupiah(item.jumlah)})`,
+      });
+      await simpanData(env, data);
+      await kirimStikerTelegram(env, chatId, "senang");
+      await kirimPesanTelegram(
+        env.TELEGRAM_BOT_TOKEN,
+        chatId,
+        `✅ Pindah kantong tersimpan!\n⇄ ${item.dari} → ${item.ke} (${formatRupiah(item.jumlah)}) (+25 XP)` +
+          (spesial ? `\n\n${spesial}` : ""),
+        buatTombolUndo(aksiBaru)
+      );
+    } else if (pending.jenis === "pecah_tugas") {
+      const langkah = Array.isArray(pending.langkah) ? pending.langkah : [];
+      const baseId = Date.now();
+      langkah.forEach((teksLangkah, idx) => {
+        data.tugas.push({ id: baseId + idx, teks: teksLangkah, selesai: false });
+      });
+      await simpanData(env, { tugas: data.tugas, pending_konfirmasi: data.pending_konfirmasi });
+      const belum = urutkanTugasDeadline(data.tugas.filter((t) => !t.selesai));
+      await kirimStikerTelegram(env, chatId, "semangat");
+      await kirimPesanTelegram(
+        env.TELEGRAM_BOT_TOKEN,
+        chatId,
+        `✅ ${langkah.length} langkah kecil udah masuk ke daftar tugasmu ya do! Gas mulai dari langkah pertama dulu 🔥`,
+        buatTombolTelegram(belum)
+      );
+    } else if (pending.jenis === "hapus_semua") {
+      const kosong = {
+        tugas: [],
+        transaksi: [],
+        stiker: [],
+        riwayat_chat: [],
+        memori: [],
+        refleksi: [],
+        jurnal: [],
+        kuis_aktif: null,
+        kesehatan: { tanggal: "", langkah: 0, jam_tidur: 0, detak_jantung: 0, kalori: 0, notif_tidur_tgl: "", bonus_tgl: "", riwayat: [] },
+        streak: { hari: 0, terakhir: "", xp: 0, terbaik: 0 },
+        quest: null,
+        quest_selesai: [],
+        skills: {},
+        pengaturan: { targetDarurat: 0, budgetBulanan: 0 },
+        quotes: normalisasiQuotes(null),
+        mode_hari_berat_tgl: "",
+        ...normalisasiStateKeamanan({}),
+        ...normalisasiStateEkstensi({}),
+      };
+      await env.DB.prepare(
+        "INSERT INTO app_state (key, value) VALUES ('data', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+      )
+        .bind(JSON.stringify(kosong))
+        .run();
+      await kirimPesanTelegram(
+        env.TELEGRAM_BOT_TOKEN,
+        chatId,
+        "🧹 Semua data Nadia udah dihapus bersih. Kapan pun siap mulai baru lagi tinggal ketik /kenalan ya do!"
+      );
+    }
   } else if (dataCb.startsWith("selesai:")) {
     const targetId = dataCb.split(":")[1];
     const data = await bacaData(env);
@@ -2655,6 +3070,11 @@ export default {
       } catch {
         return new Response("Bad Request", { status: 400 });
       }
+      // Idempotensi update_id: cegah retry webhook Telegram mencatat transaksi 2x!
+      const { duplikat } = await cekDanTandaiUpdateTelegram(env, update.update_id);
+      if (duplikat) {
+        return new Response("OK");
+      }
       if (update.callback_query) {
         await tanganiCallbackTelegram(env, update.callback_query);
       } else if (update.message) {
@@ -2680,7 +3100,7 @@ export default {
             }
           }
         } else if (msg.photo && msg.photo.length > 0 && chatId) {
-          if (!env.TELEGRAM_CHAT_ID || String(chatId) === String(env.TELEGRAM_CHAT_ID)) {
+          if (adalahPemilikTelegram(env, chatId, fromId)) {
             await kirimStatusMengetik(env.TELEGRAM_BOT_TOKEN, chatId);
             try {
               const fotoTerbesar = msg.photo[msg.photo.length - 1];
@@ -2697,19 +3117,18 @@ export default {
                   tanggal: tanggalWIB(),
                   bulan: bulanWIB(),
                 };
-                data.transaksi.push(item);
-                const spesial = catatAktivitasStreak(data, 10);
-                await simpanData(env, data);
-                const perhatian = komentarPerhatianTransaksi(item, data);
+                const pending = simpanPendingKonfirmasi(data, { jenis: "struk", item });
+                await simpanData(env, { pending_konfirmasi: data.pending_konfirmasi });
                 await kirimStikerTelegram(env, chatId, "senang");
                 await kirimPesanTelegram(
                   env.TELEGRAM_BOT_TOKEN,
                   chatId,
-                  `🧾 Struk kebaca nih! Langsung ${NAMA_ASISTEN} catat ya:\n\n` +
-                    `⚡ Aksi ${NAMA_ASISTEN}:\n` +
-                    `💸 Tercatat: [${item.kategori} • Harian] -${formatRupiah(item.jumlah)} - ${item.catatan} (+10 XP)` +
-                    (perhatian ? `\n\n${perhatian}` : "") +
-                    (spesial ? `\n\n${spesial}` : "")
+                  `🧾 Struk kebaca nih do! Cek dulu angkanya udah bener belum:\n\n` +
+                    `- Total: ${formatRupiah(item.jumlah)}\n` +
+                    `- Kategori: ${item.kategori} (Kantong Harian)\n` +
+                    `- Catatan: ${item.catatan}\n\n` +
+                    `Klik tombol di bawah kalau udah bener biar langsung aku simpan ya!`,
+                  buatTombolKonfirmasi(pending.id, "✅ Ya, Simpan Struk")
                 );
               } else {
                 await kirimStikerTelegram(env, chatId, "mikir");
@@ -2720,6 +3139,7 @@ export default {
                 );
               }
             } catch (err) {
+              await catatLogError(env, "telegram_photo", err);
               await kirimPesanTelegram(
                 env.TELEGRAM_BOT_TOKEN,
                 chatId,
@@ -2730,7 +3150,7 @@ export default {
             }
           }
         } else if (msg.voice && chatId) {
-          if (!env.TELEGRAM_CHAT_ID || String(chatId) === String(env.TELEGRAM_CHAT_ID)) {
+          if (adalahPemilikTelegram(env, chatId, fromId)) {
             await kirimStatusMengetik(env.TELEGRAM_BOT_TOKEN, chatId);
             try {
               const hasilSuara = await transkripsiVoiceTelegram(env, msg.voice.file_id);
@@ -2780,18 +3200,61 @@ export default {
       return jsonRes({ webhook_url: webhookUrl, telegram_response: res });
     }
 
-    // 3. Verifikasi PIN Admin untuk Web Dashboard
+    // 3. Verifikasi PIN Admin untuk Web Dashboard (dengan Rate-Limit & Lockout Server-Side)
     if (url.pathname === "/api/auth" && request.method === "POST") {
+      const ip = ambilIpKlien(request);
+      const limit = await cekRateLimitPin(env, ip);
+      if (limit.terkunci) {
+        return new Response(
+          JSON.stringify({ ok: false, error: limit.pesan, retryAfterSeconds: limit.retryAfterSeconds }),
+          {
+            status: 429,
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "Retry-After": String(limit.retryAfterSeconds),
+              ...CORS_HEADERS,
+            },
+          }
+        );
+      }
       const body = await request.json();
       if (!env.ADMIN_PIN || body.pin === env.ADMIN_PIN) {
+        await resetGagalPin(env, ip);
         return jsonRes({ ok: true });
       }
-      return jsonRes({ ok: false, error: "PIN salah." }, 401);
+      const gagal = await catatGagalPin(env, ip);
+      if (gagal.terkunci) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error: "Terlalu banyak percobaan PIN salah. Terkunci sementara 15 menit.",
+            retryAfterSeconds: gagal.retryAfterSeconds,
+          }),
+          {
+            status: 429,
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "Retry-After": String(gagal.retryAfterSeconds),
+              ...CORS_HEADERS,
+            },
+          }
+        );
+      }
+      return jsonRes(
+        { ok: false, error: `PIN salah. Sisa percobaan: ${gagal.sisaPercobaan}x.` },
+        401
+      );
     }
 
-    // 4. API Data & AI (terlindungi ADMIN_PIN)
+    // 4. API Data & AI (terlindungi ADMIN_PIN + Rate-Limit brute-force)
     if (url.pathname.startsWith("/api/")) {
+      const ip = ambilIpKlien(request);
+      const limit = await cekRateLimitPin(env, ip);
+      if (limit.terkunci) {
+        return jsonRes({ error: limit.pesan, retryAfterSeconds: limit.retryAfterSeconds }, 429);
+      }
       if (!cekPin(request, env)) {
+        await catatGagalPin(env, ip);
         return jsonRes({ error: "Akses ditolak. Masukkan PIN Admin terlebih dahulu." }, 401);
       }
 
@@ -2799,6 +3262,9 @@ export default {
         if (url.pathname === "/api/kesehatan" && request.method === "POST") {
           const body = await request.json();
           const dataDB = await bacaData(env);
+          if (dataDB.privasi?.kesehatan_aktif === false) {
+            return jsonRes({ ok: true, diabaikan: true, alasan: "Sync kesehatan dinonaktifkan lewat /privasi." });
+          }
           const hasil = await perbaruiKesehatanOtomatis(env, dataDB, body);
           return jsonRes(hasil);
         }
@@ -2900,6 +3366,7 @@ export default {
 
         return jsonRes({ error: "Endpoint tidak ditemukan" }, 404);
       } catch (err) {
+        await catatLogError(env, `api:${url.pathname}`, err);
         if (isQuotaError(err)) {
           return jsonRes({ error: pesanCadanganKuota() }, 429);
         }
@@ -2939,8 +3406,17 @@ export default {
     // Tangani dulu pengingat kustom yang jatuh tempo tepat di jam 07:00/12:00/19:00 agar tersimpan terpisah tanpa bentrok
     await kirimPengingatJatuhTempo(env, data, nowWIB);
 
+    // Hormati kontrol privasi (/privasi proaktif mati) dan Mode Senyap (/senyap)
+    if (data.privasi?.proaktif_aktif === false || sedangModeSenyap(data.pengaturan, nowWIB)) {
+      return;
+    }
+
     const nama = data?.pengaturan?.namaPanggilan || NAMA_USER_DEFAULT;
-    const belum = urutkanTugasDeadline(data.tugas.filter((t) => !t.selesai));
+    const hariIniISO = tanggalISO_WIB(0);
+    const infoHariBerat = deteksiHariBerat(data, hariIniISO);
+    const belum = infoHariBerat.aktif
+      ? saringTugasHariBerat(data.tugas, hariIniISO, 3)
+      : urutkanTugasDeadline(data.tugas.filter((t) => !t.selesai));
     const jadwalHariIni = ambilJadwalHariIni(data.jadwal || [], nowWIB);
 
     const fallback = buatFallbackCheckin(data, sesi, nowWIB, nama);
@@ -2975,6 +3451,12 @@ export default {
     }
 
     let pesan = formatPesanCheckin(hasil, sesi, jadwalHariIni);
+    if (sesi === "pagi" && infoHariBerat.aktif) {
+      const fokusRingan = belum.length
+        ? belum.map((t, i) => `${i + 1}. ${t.teks}`).join("\n")
+        : "Nggak ada tugas mendesak — prioritaskan istirahat dulu ya!";
+      pesan += `\n\n🫂 Mode Hari Berat (${infoHariBerat.alasan}):\nCukup fokus 1-3 prioritas minimum ini dulu ya do:\n${fokusRingan}`;
+    }
 
     // Ringkasan mingguan otomatis tiap Minggu malam
     if (sesi === "malam" && hari === 0) {
