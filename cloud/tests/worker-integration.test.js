@@ -467,4 +467,69 @@ describe("worker integration: Telegram /kenalan, /tujuan, /jadwal, /rencana & /p
       ctx.restore();
     }
   });
+
+  it("mencatat transaksi format singkat natural ('20rb sewa lapangan nad', 'rokok 30rb', 'patungan gocap') dan tetap memblokir pertanyaan polos", async () => {
+    const skenario = [
+      {
+        pesan: "20rb sewa lapangan nad",
+        aksi: [{ tool: "catat_transaksi", tipe: "keluar", jumlah: 20000, kategori: "Lainnya", kantong: "Harian", catatan: "sewa lapangan" }],
+        harusTersimpan: true,
+        expectedJumlah: 20000,
+      },
+      {
+        pesan: "rokok 30rb",
+        aksi: [{ tool: "catat_transaksi", tipe: "keluar", jumlah: "Rp 30.000", kategori: "Lainnya", kantong: "Harian", catatan: "rokok" }],
+        harusTersimpan: true,
+        expectedJumlah: 30000,
+      },
+      {
+        pesan: "patungan futsal gocap",
+        aksi: [{ tool: "catat_transaksi", tipe: "keluar", jumlah: "50rb", kategori: "Lainnya", kantong: "Harian", catatan: "patungan futsal" }],
+        harusTersimpan: true,
+        expectedJumlah: 50000,
+      },
+      {
+        pesan: "kok plus 50rb dari mana?",
+        aksi: [{ tool: "catat_transaksi", tipe: "masuk", jumlah: 50000, kategori: "Lainnya", kantong: "Harian", catatan: "halusinasi" }],
+        harusTersimpan: false,
+      },
+      {
+        pesan: "mending beli sepatu 500rb atau nabung?",
+        aksi: [{ tool: "catat_transaksi", tipe: "keluar", jumlah: 500000, kategori: "Belanja", kantong: "Harian", catatan: "sepatu" }],
+        harusTersimpan: false,
+      },
+      {
+        pesan: "atur target dana darurat 10jt",
+        aksi: [{ tool: "catat_transaksi", tipe: "keluar", jumlah: 10000000, kategori: "Lainnya", kantong: "Harian", catatan: "target" }],
+        harusTersimpan: false,
+      },
+    ];
+
+    for (const s of skenario) {
+      const ctx = buatLingkungan({}, () =>
+        JSON.stringify({
+          mood: "semangat",
+          aksi: s.aksi,
+          ingat: [],
+          balasan: "Oke siap do!",
+        })
+      );
+      try {
+        await worker.fetch(reqTelegram({ message: { chat: { id: 999 }, text: s.pesan } }), ctx.env);
+        const trx = ctx.db.raw?.transaksi || [];
+        const msg = ctx.telegramCalls.filter((c) => c.method === "sendMessage").pop()?.body?.text || "";
+        if (s.harusTersimpan) {
+          assert.equal(trx.length, 1, `Harusnya tersimpan untuk pesan: ${s.pesan}`);
+          assert.equal(trx[0].jumlah, s.expectedJumlah);
+          assert.match(msg, /⚡ Aksi Nadia:/);
+          assert.match(msg, /💸 Tercatat:/);
+        } else {
+          assert.equal(trx.length, 0, `Harusnya TIDAK tersimpan untuk pesan: ${s.pesan}`);
+          assert.match(msg, /⚠️ Transaksi belum dicatet/);
+        }
+      } finally {
+        ctx.restore();
+      }
+    }
+  });
 });

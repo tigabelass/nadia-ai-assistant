@@ -101,7 +101,7 @@ const SYSTEM_PROMPT_AGENT =
   '2. selesaikan_tugas: {"tool":"selesaikan_tugas","id":123,"kata_kunci":"potongan nama tugas"}\n' +
   '   -> Pakai jika Aldo bilang suatu tugas di daftar tugas_belum_selesai sudah beres/kelar/selesai. Isi id dari data tugas jika cocok.\n' +
   '3. catat_transaksi: {"tool":"catat_transaksi","tipe":"keluar"|"masuk","jumlah":25000,"kategori":"Makan|Transport|Belanja|Tagihan|Gaji|Lainnya","kantong":"Harian|Dana Darurat|Investasi","catatan":"deskripsi singkat"}\n' +
-  '   -> HANYA pakai jika Aldo benar-benar menyebut transaksi baru beserta nominal uangnya (mis. "beli kopi 25rb", "dapat gaji 5 juta"). JANGAN pakai jika Aldo cuma bertanya tentang saldo/transaksi lama!\n' +
+  '   -> WAJIB pakai jika Aldo menyebut transaksi baru beserta nominal uangnya, termasuk format singkat santai (mis. "beli kopi 25rb", "20rb sewa lapangan", "rokok 30rb", "minum 10k", "dapat gaji 5 juta"). JANGAN pakai jika Aldo cuma bertanya tentang saldo/transaksi lama atau dilema beli/tidak! DILARANG bilang "udah dicatet" di balasan jika kamu tidak memasukkan catat_transaksi ke array aksi!\n' +
   '4. pindah_kantong: {"tool":"pindah_kantong","jumlah":500000,"dari":"Harian","ke":"Dana Darurat|Investasi|Harian","catatan":"deskripsi singkat"}\n' +
   '   -> Pakai jika Aldo menyisihkan/memindahkan uang ke Dana Darurat atau Investasi dengan nominal jelas.\n' +
   '5. buat_misi: {"tool":"buat_misi"}\n' +
@@ -512,22 +512,70 @@ function tambahMemoriUnik(data, daftarFakta) {
   return berubah;
 }
 
+function parseNominalTool(val) {
+  if (typeof val === "number") return Number.isFinite(val) ? Math.round(val) : 0;
+  const s = String(val || "").trim().toLowerCase();
+  if (!s) return 0;
+  const mUnit = s.match(/(\d+(?:[.,]\d+)?)\s*(rb|ribu|k|jt|juta)\b/);
+  if (mUnit) {
+    const base = Number(mUnit[1].replace(",", "."));
+    const mult = mUnit[2] === "jt" || mUnit[2] === "juta" ? 1_000_000 : 1_000;
+    return Number.isFinite(base) ? Math.round(base * mult) : 0;
+  }
+  const digits = s.replace(/[^\d]/g, "");
+  return digits ? Math.round(Number(digits) || 0) : 0;
+}
+
 function adaNominalDiPesan(teks) {
   const s = String(teks || "").toLowerCase();
-  return /\d/.test(s) || /\b(seribu|sejuta|seceng|goceng|ceban|gocap|cepek)\b/.test(s);
+  return /\d/.test(s) || /\b(seribu|sejuta|seceng|goceng|ceban|gocap|cepek|gopek)\b/.test(s);
+}
+
+function adaNominalUangJelas(teks) {
+  const s = String(teks || "").toLowerCase();
+  // Format uang eksplisit: 20rb, 20 ribu, 10k, 1.5jt, Rp 20.000, Rp20000
+  if (/\b\d+(?:[.,]\d+)?\s*(rb|ribu|k|jt|juta|rupiah|rp)\b/.test(s)) return true;
+  if (/\brp\.?\s*\d[\d.,]*/.test(s)) return true;
+  // Slang nominal rupiah Indonesia
+  if (/\b(seribu|sejuta|seceng|goceng|ceban|gocap|cepek|gopek)\b/.test(s)) return true;
+  // Angka bulat >= 1000 (bukan format jam HH:MM dan bukan tahun 2020-2035)
+  const tanpaJam = s.replace(/\b\d{1,2}[:.]\d{2}\b/g, " ");
+  const angkaMatches = tanpaJam.match(/\b\d[\d.]*\b/g) || [];
+  for (const raw of angkaMatches) {
+    const val = Number(raw.replace(/\./g, ""));
+    if (Number.isFinite(val) && val >= 1000 && !(val >= 2020 && val <= 2035 && !raw.includes("."))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function bolehCatatDariPesan(teks) {
   const s = String(teks || "").trim().toLowerCase();
   if (!adaNominalDiPesan(s)) return false;
-  const kataAksi =
-    /\b(beli|bayar|jajan|makan|ngopi|kopi|bensin|parkir|ongkir|belanja|topup|top up|tagihan|listrik|pulsa|kuota|gaji|dapat|dapet|terima|bonus|pemasukan|pengeluaran|keluar|masuk|pindah|transfer|sisih|sisihin|sisihkan|nabung|tabung|tarik|invest|investasi|darurat|catat)\b/;
-  if (!kataAksi.test(s)) return false;
-  // Tolak pertanyaan polos tentang angka lama (mis. "kok plus 50rb dari mana?")
-  if (/^(kok|kenapa|gimana|bagaimana|berapa|apa|apakah)\b/.test(s) && s.includes("?")) {
+
+  // Tolak pertanyaan polos / dilema (mis. "kok plus 50rb dari mana?", "mending beli sepatu 500rb atau nabung?")
+  if (/^(kok|kenapa|gimana|bagaimana|berapa|apa|apakah|mana|kapan|siapa|bolehkah|mending|bagusnya)\b/.test(s) && s.includes("?")) {
     return false;
   }
-  return true;
+  if (s.includes("?") && /\b(mending|atau nabung|worth it|beli atau|dari mana|kok bisa|sisa berapa|total berapa)\b/.test(s)) {
+    return false;
+  }
+
+  // Tolak pengaturan target/budget/simulasi murni (ditangani tool atur_target / simulasi_darurat)
+  const kataAturTarget = /\b(atur target|ubah target|set target|target dana darurat|batas budget|budget bulanan|simulasi)\b/;
+  const kataCatatEksplisit = /\b(catat|catet|beli|bayar|keluar|masuk|transfer|tf|pindah|sisih|sisihin|sisihkan|nabung|tabung)\b/;
+  if (kataAturTarget.test(s) && !kataCatatEksplisit.test(s)) {
+    return false;
+  }
+
+  // Terima jika ada nominal uang jelas ("20rb sewa lapangan nad", "rokok 30rb", "minum 10k", "patungan gocap")
+  if (adaNominalUangJelas(s)) return true;
+
+  // Fallback untuk nominal kecil tanpa satuan ("beli permen 500", "parkir 2") bila disertai kata transaksi
+  const kataAksi =
+    /\b(beli|bayar|sewa|jajan|makan|minum|ngopi|kopi|rokok|bensin|parkir|ongkir|belanja|topup|top up|tagihan|listrik|pulsa|kuota|gaji|dapat|dapet|terima|bonus|pemasukan|pengeluaran|keluar|masuk|pindah|transfer|tf|sisih|sisihin|sisihkan|nabung|tabung|tarik|invest|investasi|darurat|catat|catet|patungan|laundry|cukur|ojek|grab|gojek|servis|service|tiket|nonton|obat|kost|kos)\b/;
+  return kataAksi.test(s);
 }
 
 function cariTugasCocok(daftarTugas, idTarget, kataKunci) {
@@ -909,8 +957,11 @@ async function eksekusiAksiAgent(env, data, daftarAksi, teksAsli) {
         if (spesial) logAksi.push(spesial);
       }
     } else if (tool === "catat_transaksi") {
-      if (!bisaCatat) continue;
-      const jumlah = Math.round(Number(act.jumlah) || 0);
+      if (!bisaCatat) {
+        logAksi.push("⚠️ Transaksi belum dicatet ke saldo karena pesan terbaca seperti pertanyaan/target. Kalau mau dicatet, balas aja 'catat <nominal> <keterangan>' ya!");
+        continue;
+      }
+      const jumlah = parseNominalTool(act.jumlah);
       if (jumlah <= 0) continue;
       const tipe = String(act.tipe || "keluar").toLowerCase() === "masuk" ? "masuk" : "keluar";
       const kategori = KATEGORI_VALID.includes(act.kategori) ? act.kategori : "Lainnya";
@@ -936,8 +987,11 @@ async function eksekusiAksiAgent(env, data, daftarAksi, teksAsli) {
       }
       if (spesial) logAksi.push(spesial);
     } else if (tool === "pindah_kantong") {
-      if (!bisaCatat) continue;
-      const jumlah = Math.round(Number(act.jumlah) || 0);
+      if (!bisaCatat) {
+        logAksi.push("⚠️ Pindah kantong belum dijalankan karena pesan terbaca seperti pertanyaan/target. Kalau mau dipindah, balas aja 'pindah <nominal> ke <kantong>' ya!");
+        continue;
+      }
+      const jumlah = parseNominalTool(act.jumlah);
       if (jumlah <= 0) continue;
       const dari = normalisasiKantong(act.dari, "Harian");
       const ke = normalisasiKantong(act.ke, "Dana Darurat");
