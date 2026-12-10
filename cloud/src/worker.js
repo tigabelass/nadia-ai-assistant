@@ -108,6 +108,15 @@ import {
   formatLaporanRiset,
   formatDaftarAntreanRiset,
 } from "./modules/background-research.js";
+import {
+  normalisasiHukuman,
+  tandaiAdaTugasSelesaiHariIni,
+  evaluasiHukumanHarian,
+  buatTombolHukuman,
+  selesaikanMisiHukuman,
+  bayarDendaHukuman,
+  kelolaPerintahHukuman,
+} from "./modules/punishment-system.js";
 
 const NAMA_ASISTEN = "Nadia";
 const NAMA_USER_DEFAULT = "Aldo";
@@ -438,6 +447,7 @@ async function bacaData(env) {
     quotes: normalisasiQuotes(null),
     eksperimen: normalisasiEksperimen(null),
     riset_antrean: [],
+    hukuman: normalisasiHukuman(null),
     mode_hari_berat_tgl: "",
     ...normalisasiStateKeamanan({}),
     ...defaultExt,
@@ -473,6 +483,7 @@ async function bacaData(env) {
     quotes: normalisasiQuotes(parsed.quotes),
     eksperimen: normalisasiEksperimen(parsed.eksperimen),
     riset_antrean: normalisasiAntreanRiset(parsed.riset_antrean),
+    hukuman: normalisasiHukuman(parsed.hukuman),
     mode_hari_berat_tgl: String(parsed.mode_hari_berat_tgl || "").slice(0, 20),
     ...normalisasiStateKeamanan(parsed),
     ...ext,
@@ -503,6 +514,8 @@ async function simpanData(env, dataBaru) {
       dataBaru.riset_antrean !== undefined
         ? normalisasiAntreanRiset(dataBaru.riset_antrean)
         : lama.riset_antrean,
+    hukuman:
+      dataBaru.hukuman !== undefined ? normalisasiHukuman(dataBaru.hukuman) : lama.hukuman,
     mode_hari_berat_tgl:
       dataBaru.mode_hari_berat_tgl !== undefined
         ? String(dataBaru.mode_hari_berat_tgl || "").slice(0, 20)
@@ -519,6 +532,25 @@ async function simpanData(env, dataBaru) {
     chat_sejak_digest:
       dataBaru.chat_sejak_digest !== undefined ? dataBaru.chat_sejak_digest : lama.chat_sejak_digest,
   };
+  // Auto-deteksi tugas yang baru selesai (termasuk dari Web Dashboard!) agar sistem hukuman akurat 100%
+  if (Array.isArray(dataBaru.tugas)) {
+    const hariIni = tanggalISO_WIB(0);
+    const lamaSelesaiIds = new Set(
+      (lama.tugas || []).filter((t) => t && t.selesai).map((t) => String(t.id))
+    );
+    let adaBaruSelesai = false;
+    gabungan.tugas = gabungan.tugas.map((t) => {
+      if (t && t.selesai && !lamaSelesaiIds.has(String(t.id))) {
+        adaBaruSelesai = true;
+        return { ...t, selesai_tgl: t.selesai_tgl || hariIni };
+      }
+      return t;
+    });
+    if (adaBaruSelesai) {
+      tandaiAdaTugasSelesaiHariIni(gabungan, hariIni);
+    }
+  }
+
   const extAman = normalisasiStateEkstensi(gabungan);
   const isi = { ...gabungan, ...extAman };
   await env.DB.prepare(
@@ -1037,6 +1069,8 @@ async function eksekusiAksiAgent(env, data, daftarAksi, teksAsli) {
       const target = cariTugasCocok(data.tugas, act.id, act.kata_kunci || act.teks);
       if (target) {
         target.selesai = true;
+        target.selesai_tgl = tanggalISO_WIB(0);
+        tandaiAdaTugasSelesaiHariIni(data, tanggalISO_WIB(0));
         const spesial = catatAktivitasStreak(data, 15);
         logAksi.push(`✅ Tugas selesai: ${target.teks} (+15 XP)`);
         if (spesial) logAksi.push(spesial);
@@ -1914,6 +1948,7 @@ async function tanganiPesanTelegram(env, chatId, teks, fromId = chatId) {
         "- /hariberat, /freeze, /senyap — mode hari capek, lindungi streak, & jam senyap\n" +
         "- /eksperimen [baru] — 1 eksperimen kebiasaan mikro mingguan + evaluasi berbasis data\n" +
         "- /riset [pagi] <topik> — tugas riset latar belakang (dikirim segera atau di check-in 07:00)\n" +
+        "- /hukuman [tambah|denda|tes] — sistem hukuman zero-day (Misi Penebusan + Denda Mager ke Darurat)\n" +
         "- /privasi & /errorlog — kontrol fitur privasi, hapus data aman, & log error\n" +
         "- /otak — cek status otak AI Nadia (Gemini / Cloudflare fallback)\n" +
         "- /belajar [topik] — belajar coding santai + kuis berhadiah +20 XP\n" +
@@ -2117,6 +2152,38 @@ async function tanganiPesanTelegram(env, chatId, teks, fromId = chatId) {
     if (res.ok) await simpanData(env, { streak: data.streak });
     await kirimStikerTelegram(env, chatId, res.ok ? "peduli" : "mikir");
     await kirimPesanTelegram(env.TELEGRAM_BOT_TOKEN, chatId, res.pesan);
+    return;
+  }
+
+  if (cmd === "/hukuman") {
+    const data = await bacaData(env);
+    const sub = arg.trim().toLowerCase();
+    if (sub === "tes" || sub === "cek") {
+      const ev = evaluasiHukumanHarian(data, tanggalISO_WIB(0), true);
+      if (ev.kena) {
+        await simpanData(env, { hukuman: data.hukuman });
+        await kirimStikerTelegram(env, chatId, "peduli");
+        await kirimPesanTelegram(
+          env.TELEGRAM_BOT_TOKEN,
+          chatId,
+          ev.pesan,
+          buatTombolHukuman(ev.hukuman)
+        );
+      } else {
+        await kirimPesanTelegram(env.TELEGRAM_BOT_TOKEN, chatId, `✅ ${ev.alasan}`);
+      }
+      return;
+    }
+    const res = kelolaPerintahHukuman(data, arg);
+    if (res.berubah) {
+      await simpanData(env, { hukuman: data.hukuman });
+    }
+    await kirimPesanTelegram(
+      env.TELEGRAM_BOT_TOKEN,
+      chatId,
+      res.pesan,
+      res.hukumanAktif ? buatTombolHukuman(res.hukumanAktif) : null
+    );
     return;
   }
 
@@ -2789,9 +2856,14 @@ async function tanganiPesanTelegram(env, chatId, teks, fromId = chatId) {
       return;
     }
     const target = belum[idx];
+    const hariIni = tanggalISO_WIB(0);
     for (const t of data.tugas) {
-      if (t.id === target.id) t.selesai = true;
+      if (t.id === target.id) {
+        t.selesai = true;
+        t.selesai_tgl = hariIni;
+      }
     }
+    tandaiAdaTugasSelesaiHariIni(data, hariIni);
     const spesial = catatAktivitasStreak(data, 15);
     await simpanData(env, data);
     await kirimPesanTelegram(
@@ -3006,6 +3078,48 @@ async function tanganiCallbackTelegram(env, cb) {
         "Rebahan atau chill dulu bentar yuk, minum air putih, tarik napas pelan. " +
         "Nggak harus semua beres hari ini kok — kamu udah keren banget udah bertahan sampai sekarang. Nanti kalo udah enakan baru kita gas lagi pelan-pelan ya!"
     );
+  } else if (dataCb.startsWith("hkm:misi:")) {
+    const hkmId = dataCb.slice("hkm:misi:".length);
+    const data = await bacaData(env);
+    const res = selesaikanMisiHukuman(data, hkmId);
+    let spesial = "";
+    if (res.baruSelesai) spesial = catatAktivitasStreak(data, 15);
+    if (res.ok) await simpanData(env, { hukuman: data.hukuman, streak: data.streak });
+    await kirimStikerTelegram(env, chatId, res.lunas ? "senang" : "semangat");
+    await kirimPesanTelegram(
+      env.TELEGRAM_BOT_TOKEN,
+      chatId,
+      res.pesan + (spesial ? `\n\n${spesial}` : ""),
+      res.hukuman ? buatTombolHukuman(res.hukuman) : null
+    );
+  } else if (dataCb.startsWith("hkm:denda:")) {
+    const hkmId = dataCb.slice("hkm:denda:".length);
+    const data = await bacaData(env);
+    const res = bayarDendaHukuman(data, hkmId, tanggalWIB(), bulanWIB());
+    let spesial = "";
+    if (res.baruDibayar) {
+      spesial = catatAktivitasStreak(data, 15);
+      catatRiwayatAksi(data, {
+        jenis: "transaksi",
+        item_id: res.itemTransfer.id,
+        ringkas: `Denda Mager Harian → Dana Darurat (${formatRupiah(res.itemTransfer.jumlah)})`,
+      });
+    }
+    if (res.ok) {
+      await simpanData(env, {
+        hukuman: data.hukuman,
+        transaksi: data.transaksi,
+        streak: data.streak,
+        riwayat_aksi: data.riwayat_aksi,
+      });
+    }
+    await kirimStikerTelegram(env, chatId, "senang");
+    await kirimPesanTelegram(
+      env.TELEGRAM_BOT_TOKEN,
+      chatId,
+      res.pesan + (spesial ? `\n\n${spesial}` : ""),
+      res.hukuman ? buatTombolHukuman(res.hukuman) : null
+    );
   } else if (dataCb.startsWith("exp:terima:")) {
     const expId = dataCb.slice("exp:terima:".length);
     const data = await bacaData(env);
@@ -3161,6 +3275,8 @@ async function tanganiCallbackTelegram(env, cb) {
     for (const t of data.tugas) {
       if (String(t.id) === targetId && !t.selesai) {
         t.selesai = true;
+        t.selesai_tgl = tanggalISO_WIB(0);
+        tandaiAdaTugasSelesaiHariIni(data, tanggalISO_WIB(0));
         nama = t.teks;
         break;
       }
@@ -3681,6 +3797,16 @@ export default {
       }
     }
 
+    // Evaluasi Sistem Hukuman Zero-Day otomatis tiap malam (19:00 WIB)
+    let hukumanMalam = null;
+    if (sesi === "malam") {
+      const evHukuman = evaluasiHukumanHarian(data, hariIniISO, false);
+      if (evHukuman.kena) {
+        patch.hukuman = data.hukuman;
+        hukumanMalam = evHukuman;
+      }
+    }
+
     // Jika sesi pagi (07:00 WIB), proses riset pagi yang belum sempat selesai & siapkan pengirimannya
     let laporanRisetPagi = [];
     if (sesi === "pagi") {
@@ -3716,6 +3842,14 @@ export default {
         env.TELEGRAM_BOT_TOKEN,
         env.TELEGRAM_CHAT_ID,
         formatLaporanRiset(laporan)
+      );
+    }
+    if (hukumanMalam) {
+      await kirimPesanTelegram(
+        env.TELEGRAM_BOT_TOKEN,
+        env.TELEGRAM_CHAT_ID,
+        hukumanMalam.pesan,
+        buatTombolHukuman(hukumanMalam.hukuman)
       );
     }
   },

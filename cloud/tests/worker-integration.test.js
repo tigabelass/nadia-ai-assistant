@@ -755,4 +755,70 @@ describe("worker integration: Telegram /kenalan, /tujuan, /jadwal, /rencana & /p
       ctx.restore();
     }
   });
+
+  it("Sistem Hukuman Zero-Day: /hukuman custom + denda, /hukuman tes -> bayar denda ke Dana Darurat -> lunas, dan bebas jika tugas kelar dari Web", async () => {
+    const ctx = buatLingkungan({
+      tugas: [
+        { id: 1, teks: "Tugas 1", selesai: false },
+        { id: 2, teks: "Tugas 2", selesai: false },
+        { id: 3, teks: "Tugas 3", selesai: false },
+      ],
+      transaksi: [
+        { id: Date.now(), tipe: "masuk", jumlah: 500000, kategori: "Gaji", kantong: "Harian" },
+      ],
+    });
+    try {
+      await worker.fetch(reqTelegram({ update_id: 9301, message: { chat: { id: 999 }, text: "/hukuman denda 20rb" } }), ctx.env);
+      assert.equal(ctx.db.raw.hukuman.denda_nominal, 20000);
+
+      await worker.fetch(reqTelegram({ update_id: 9302, message: { chat: { id: 999 }, text: "/hukuman tambah Push-up 30x" } }), ctx.env);
+      assert.ok(ctx.db.raw.hukuman.daftar.includes("Push-up 30x"));
+
+      // Jalankan /hukuman tes -> karena 0 tugas selesai, hukuman turun!
+      await worker.fetch(reqTelegram({ update_id: 9303, message: { chat: { id: 999 }, text: "/hukuman tes" } }), ctx.env);
+      const hkmId = ctx.db.raw.hukuman.sedang_berjalan?.id;
+      assert.ok(hkmId);
+
+      // Klik tombol Misi Kelar & Bayar Denda -> pindah Rp 20rb ke Dana Darurat + lunas!
+      await worker.fetch(
+        reqTelegram({
+          update_id: 9304,
+          callback_query: { id: "cb_hm", from: { id: 999 }, message: { chat: { id: 999 } }, data: `hkm:misi:${hkmId}` },
+        }),
+        ctx.env
+      );
+      await worker.fetch(
+        reqTelegram({
+          update_id: 9305,
+          callback_query: { id: "cb_hd", from: { id: 999 }, message: { chat: { id: 999 } }, data: `hkm:denda:${hkmId}` },
+        }),
+        ctx.env
+      );
+      assert.equal(ctx.db.raw.hukuman.sedang_berjalan, null);
+      assert.equal(ctx.db.raw.hukuman.riwayat.length, 1);
+      const dendaTx = ctx.db.raw.transaksi.find((t) => t.tipe === "transfer" && t.ke === "Dana Darurat");
+      assert.equal(dendaTx.jumlah, 20000);
+
+      // Selesaikan 1 tugas lewat Web POST /api/data -> otomatis terdeteksi ada progres hari ini -> bebas hukuman!
+      await worker.fetch(
+        new Request("https://worker.test/api/data", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Admin-Pin": "1234" },
+          body: JSON.stringify({
+            tugas: [
+              { id: 1, teks: "Tugas 1", selesai: true },
+              { id: 2, teks: "Tugas 2", selesai: false },
+              { id: 3, teks: "Tugas 3", selesai: false },
+            ],
+          }),
+        }),
+        ctx.env
+      );
+      await worker.fetch(reqTelegram({ update_id: 9306, message: { chat: { id: 999 }, text: "/hukuman tes" } }), ctx.env);
+      assert.equal(ctx.db.raw.hukuman.sedang_berjalan, null);
+      assert.match(ctx.telegramCalls.filter((c) => c.method === "sendMessage").pop().body.text, /Aman do/);
+    } finally {
+      ctx.restore();
+    }
+  });
 });
