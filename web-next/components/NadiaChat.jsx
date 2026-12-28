@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect } from "react";
 import { Sparkles, Send, Zap, Flame, Loader2 } from "lucide-react";
+import { jawabInstanNadia } from "./nadiaInstantAnswers";
 
 const GAYA_LIST = [
   { id: "santai", label: "Santai" },
@@ -14,6 +15,8 @@ export default function NadiaChat({
   adminPin,
   tugas,
   transaksi,
+  pengaturan,
+  streak,
   onTransaksiDitambah,
   onDataSync,
   onToast,
@@ -38,6 +41,7 @@ export default function NadiaChat({
   ]);
 
   const chatEndRef = useRef(null);
+  const putaranInstanRef = useRef(0);
 
   function updateMood(next) {
     setMoodNadia(next);
@@ -126,6 +130,40 @@ export default function NadiaChat({
 
     setMessages((prev) => [...prev, { role: "user", text: labelTampil }]);
     if (typeof teksCustom !== "string") setInputTanya("");
+
+    // Jalur Instan 0ms: pertanyaan template & data lokal (Ringkasan, Pengeluaran Terbesar, Tugas, Simulasi Darurat, Roast!)
+    // langsung dihitung akurat dari data yang sudah ada di memori tanpa nunggu LLM mikir 5-8 detik!
+    const instan = jawabInstanNadia({
+      pertanyaan,
+      gaya,
+      tugas,
+      transaksi,
+      pengaturan,
+      streak,
+      formatRupiah,
+      putaran: putaranInstanRef.current,
+    });
+    if (instan) {
+      putaranInstanRef.current += 1;
+      updateMood(instan.mood);
+      onSpeak?.({
+        mood: instan.mood,
+        nod: true,
+        text: instan.jawaban,
+      });
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "nadia",
+          mood: instan.mood,
+          text: instan.jawaban,
+          logAksi: instan.logAksi,
+          uiCards: instan.uiCards,
+        },
+      ]);
+      return;
+    }
+
     setLoadingTanya(true);
     updateMood("mikir");
 

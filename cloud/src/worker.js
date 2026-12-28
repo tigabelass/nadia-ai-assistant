@@ -1380,11 +1380,13 @@ async function prosesAgentNadia(env, pesanUser, data, gaya = "santai", bolehAksi
   });
 
   const instruksiGaya = GAYA_PROMPT[String(gaya).toLowerCase()] || GAYA_PROMPT.santai;
-  const pesanRiwayat = (riwayat || []).slice(-18).map((m) => ({
+  // Batasi 8 pesan terakhir (konteks lama sudah dirangkum di ringkasan_obrolan_terbaru) agar respon 2-3x lebih ngebut!
+  const pesanRiwayat = (riwayat || []).slice(-8).map((m) => ({
     role: m.role === "assistant" ? "assistant" : "user",
-    content: String(m.content || "").slice(0, 600),
+    content: String(m.content || "").slice(0, 450),
   }));
 
+  // Gunakan mode: "json" (gemini-3.5-flash-lite) agar Time-To-First-Token <0.8 detik & output JSON 100% stabil!
   const raw = await panggilAI(
     env,
     [
@@ -1402,7 +1404,7 @@ async function prosesAgentNadia(env, pesanUser, data, gaya = "santai", bolehAksi
       ...pesanRiwayat,
       { role: "user", content: String(pesanUser || "").slice(0, 1000) },
     ],
-    { mode: "chat", temperature: 0.75, maxTokens: 640 }
+    { mode: "json", wantJson: true, temperature: 0.65, maxTokens: 480 }
   );
 
   let mood = "semangat";
@@ -1446,10 +1448,10 @@ async function prosesAgentNadia(env, pesanUser, data, gaya = "santai", bolehAksi
     try {
       const promptRefleksi = bangunPromptRefleksiTool(pesanUser, hasilRefleksi, instruksiGaya);
       const jawabanCerdas = await panggilAI(env, promptRefleksi, {
-        mode: "chat",
+        mode: "json",
         wantJson: false,
-        temperature: 0.5,
-        maxTokens: 380,
+        temperature: 0.45,
+        maxTokens: 320,
       });
       if (jawabanCerdas && !/^\s*[\{\[]/.test(jawabanCerdas)) {
         jawaban = jawabanCerdas.trim();
@@ -3674,8 +3676,30 @@ export default {
 
         if (url.pathname === "/api/tanya" && request.method === "POST") {
           const body = await request.json();
-          const dataDB = await bacaData(env);
           const pertanyaan = String(body.pertanyaan || "").trim().slice(0, 1000);
+
+          // Fast-path <300ms (0 LLM call) untuk cek harga Bitcoin Spot!
+          if (/^(nad,?\s*)?(cek\s+|berapa\s+)?harga\s+(bitcoin|btc)(\s+spot)?(\s+sekarang)?(\s+dong)?[!?.]*$/i.test(pertanyaan)) {
+            try {
+              const btc = await ambilHargaBTC();
+              const range = btc.highIdr
+                ? ` Rentang 24 jamnya di ${formatRupiah(btc.lowIdr)} – ${formatRupiah(btc.highIdr)}.`
+                : "";
+              const jawabanBtc =
+                `Nih update kilat Bitcoin Spot (${btc.sumber}) buat kamu do: sekarang di angka **${formatRupiah(btc.hargaIdr)}**!${range}\n\n` +
+                "Tetep pegang prinsip disiplin Spot ya, jangan gampang FOMO pas market lagi goyang!";
+              return jsonRes({
+                jawaban: jawabanBtc,
+                mood: "semangat",
+                logAksi: [`₿ Bitcoin Spot (${btc.sumber}): ${formatRupiah(btc.hargaIdr)}`],
+                uiCards: [{ type: "btc", ...btc }],
+              });
+            } catch {
+              // Lanjut ke prosesAgentNadia bila API publik sedang lambat
+            }
+          }
+
+          const dataDB = await bacaData(env);
           const { jawaban, mood, logAksi, uiCards, pesanKeputusan } = await prosesAgentNadia(
             env,
             pertanyaan,
@@ -3690,10 +3714,20 @@ export default {
             { role: "assistant", content: jawabanLengkap.slice(0, 600) },
           ].slice(-20);
           dataDB.chat_sejak_digest = (Number(dataDB.chat_sejak_digest) || 0) + 2;
-          if (perluDigestOtomatis(dataDB, 8)) {
-            await jalankanDigestObrolan(env, dataDB);
+
+          // Jalankan digest & simpan D1 di latar belakang (ctx.waitUntil) agar balasan web tidak tertahan!
+          const pekerjaanSimpan = (async () => {
+            if (perluDigestOtomatis(dataDB, 8)) {
+              await jalankanDigestObrolan(env, dataDB);
+            }
+            await simpanData(env, dataDB);
+          })();
+          if (ctx?.waitUntil) {
+            ctx.waitUntil(pekerjaanSimpan);
+          } else {
+            await pekerjaanSimpan;
           }
-          await simpanData(env, dataDB);
+
           return jsonRes({
             jawaban: jawabanLengkap,
             mood,

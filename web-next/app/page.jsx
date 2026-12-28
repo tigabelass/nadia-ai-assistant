@@ -2074,6 +2074,8 @@ export default function DashboardPage() {
               adminPin={adminPin}
               tugas={tugas}
               transaksi={transaksi}
+              pengaturan={pengaturan}
+              streak={streak}
               onTransaksiDitambah={tambahTransaksiDariNadia}
               onDataSync={(d) => {
                 if (d.tugas) setTugas(d.tugas);
