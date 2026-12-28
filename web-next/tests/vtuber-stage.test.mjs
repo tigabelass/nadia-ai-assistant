@@ -34,6 +34,7 @@ describe("Nadia 2D WebGL2 VTuber dashboard integration", () => {
     const pageSrc = fs.readFileSync(path.resolve("app/page.jsx"), "utf8");
     assert.match(stageSrc, /\/vtuber\/embed\.html\?model=nadia/);
     assert.match(stageSrc, /\/api\/tts/);
+    assert.match(stageSrc, /voice:\s*"Aoede"/);
     assert.match(lipsyncSrc, /createTtsLipSyncPlayer/);
     assert.match(pageSrc, /<NadiaVtuberStage/);
     assert.match(pageSrc, /speechEvent=\{vtuberSpeech\}/);
