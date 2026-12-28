@@ -6,7 +6,7 @@ export async function setupInput(env) {
   const { EXPR_TEST, JS_V, ST, TAU, YAW_TEST, clamp, lerp, model, sstep, target } = env;
   const LOC = {};   // このファイルの中だけで使う、そのときの値（前は、ほかのファイルと分け合う ST に置いていた。リファクタリング B5）
   // ---- 入力: マウス / デモ / Webカメラ / マイク / 自動まばたき ----------------
-  const mouse = { x: 0, y: 0 };
+  const mouse = { x: 0, y: 0, lastMoveMs: -1e9 };
   LOC.previewT0 = -1;   // 「ためしに動かす」を始めた時刻（秒。-1 = していない）
   // ためしに動かす: 手で止めているときは、前の動かし方へ戻してから。マウスのときだけ動く（カメラ・おまかせでは、もう動いている）
   // 始まりの時刻は、次のコマで、コマの時計（time）から決める（-2 = 次のコマで始める）。押した時刻（performance.now）にすると、
@@ -15,6 +15,7 @@ export async function setupInput(env) {
   addEventListener('pointermove', (e) => {
     mouse.x = clamp((e.clientX / innerWidth) * 2 - 1, -1, 1);
     mouse.y = clamp((e.clientY / innerHeight) * 2 - 1, -1, 1);
+    mouse.lastMoveMs = performance.now();
   });
 
   // 役目ごとのファイル。作る順は、前の 1 つのファイルの中の順（まばたき・視線 → カメラ → 口パク → デモ）と同じ
@@ -50,15 +51,27 @@ export async function setupInput(env) {
       target.bodyX = 0; target.gazeX = saccade.x; target.gazeY = saccade.y;
     } else if (ST.mode === 'demo') runDemo(time);
     else {
-      // マウス: カーソルの方を向く。体も少しついていく
+      // マウス: カーソルの方を向く。カーソルが止まっている間（3秒〜）は自然に周りを見たり体を揺らしたりして棒立ちを防ぐ！
       autoGaze(time);
       const tw = time / 1000;
-      target.yaw = mouse.x * 28 + 1.5 * wob(tw, 1) + 1.0 * wob(tw * 0.23, 5);
-      target.pitch = -mouse.y * 20 + 1.1 * wob(tw, 2.7) + 0.7 * wob(tw * 0.2, 9);
-      target.roll = mouse.x * -7 * MOUSE_ROLL + 1.3 * wob(tw * 0.8, 4.1) + 0.8 * wob(tw * 0.17, 7);
-      target.bodyX = mouse.x * 0.5;
-      target.gazeX = clamp(mouse.x * 0.8 + saccade.x, -1, 1);
-      target.gazeY = clamp(mouse.y * 0.8 + saccade.y, -1, 1);
+      const idleSec = (performance.now() - mouse.lastMoveMs) / 1000;
+      const idleBlend = env.q.has('embed') ? sstep(2.8, 5.2, idleSec) : 0;
+      const idleYaw = 13.5 * Math.sin(tw * 0.62) + 7.5 * wob(tw * 0.38, 11);
+      const idlePitch = 6.2 * Math.sin(tw * 0.47 + 1.1) + 4.0 * wob(tw * 0.31, 15);
+      const idleRoll = 5.4 * Math.sin(tw * 0.53 + 2.3) + 3.2 * wob(tw * 0.29, 19);
+      const idleBody = 0.46 * Math.sin(tw * 0.55 + 0.4);
+
+      const mYaw = mouse.x * 28 + 1.5 * wob(tw, 1) + 1.0 * wob(tw * 0.23, 5);
+      const mPitch = -mouse.y * 20 + 1.1 * wob(tw, 2.7) + 0.7 * wob(tw * 0.2, 9);
+      const mRoll = mouse.x * -7 * MOUSE_ROLL + 1.3 * wob(tw * 0.8, 4.1) + 0.8 * wob(tw * 0.17, 7);
+      const mBody = mouse.x * 0.5;
+
+      target.yaw = lerp(mYaw, idleYaw, idleBlend);
+      target.pitch = lerp(mPitch, idlePitch, idleBlend);
+      target.roll = lerp(mRoll, idleRoll, idleBlend);
+      target.bodyX = lerp(mBody, idleBody, idleBlend);
+      target.gazeX = clamp(lerp(mouse.x * 0.8, 0.55 * Math.sin(tw * 0.62), idleBlend) + saccade.x, -1, 1);
+      target.gazeY = clamp(lerp(mouse.y * 0.8, -0.25 * Math.sin(tw * 0.47 + 1.1), idleBlend) + saccade.y, -1, 1);
       if (LOC.previewT0 === -2) LOC.previewT0 = tw;
       if (LOC.previewT0 >= 0) {   // ためしの動き: 約 2.4 秒。左右に 1 往復半 → うなずき → もとの向きへ
         const u = tw - LOC.previewT0, D = 2.4;
@@ -74,5 +87,5 @@ export async function setupInput(env) {
     const bl = autoBlink(time), ed = ST.mode === 'demo';
     target.eyeR = Math.min(bl * (ed ? act.eyeR : 1), 1.2); target.eyeL = Math.min(bl * (ed ? act.eyeL : 1), 1.2);
   }
-  return { GAZE_SPRING: I.GAZE_SPRING, KM_SHAPE: I.KM_SHAPE, KM_SHAPE_INIT: I.KM_SHAPE_INIT, KM_SHAPE_KEY: I.KM_SHAPE_KEY, KM_SHAPE_KEYS: I.KM_SHAPE_KEYS, LS, P_OF: I.P_OF, act, actStop: I.actStop, blink: I.blink, gazeStep: I.gazeStep, lipNow: I.lipNow, lipSet: I.lipSet, mouse, playVoiceAudio: I.playVoiceAudio, previewMotion, restMouth: I.restMouth, speakIndo: I.speakIndo, startCamera: I.startCamera, startMic: I.startMic, stopMic: I.stopMic, stopVoiceAudio: I.stopVoiceAudio, updateTargets };
+  return { GAZE_SPRING: I.GAZE_SPRING, KM_SHAPE: I.KM_SHAPE, KM_SHAPE_INIT: I.KM_SHAPE_INIT, KM_SHAPE_KEY: I.KM_SHAPE_KEY, KM_SHAPE_KEYS: I.KM_SHAPE_KEYS, LS, P_OF: I.P_OF, act, actStop: I.actStop, blink: I.blink, gazeStep: I.gazeStep, lipNow: I.lipNow, lipSet: I.lipSet, mouse, playVoiceAudio: I.playVoiceAudio, previewMotion, restMouth: I.restMouth, speakIndo: I.speakIndo, startCamera: I.startCamera, startMic: I.startMic, stopMic: I.stopMic, stopVoiceAudio: I.stopVoiceAudio, unlockVoiceAudio: I.unlockVoiceAudio, updateTargets };
 }

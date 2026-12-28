@@ -404,7 +404,7 @@ const { F, render } = (await import('./render.js?v=' + JS_V)).setupRender({
   nose, pFace, pWhiteL, pWhiteR, parts, pin, pose, q, setBlend, setMask, stepSway, tmp, tune, uploadPos, view,
 });
 // ---- 入力: マウス / デモ / Webカメラ / マイク / 自動まばたき は input/index.js（役目ごとのファイルは input/<役目>.js）
-const { GAZE_SPRING, KM_SHAPE, KM_SHAPE_INIT, KM_SHAPE_KEY, KM_SHAPE_KEYS, LS, P_OF, act, actStop, blink, gazeStep, lipNow, lipSet, mouse, playVoiceAudio, previewMotion, restMouth, speakIndo, startCamera, startMic, stopMic, stopVoiceAudio, updateTargets } = await (await import('./input/index.js?v=' + JS_V)).setupInput({
+const { GAZE_SPRING, KM_SHAPE, KM_SHAPE_INIT, KM_SHAPE_KEY, KM_SHAPE_KEYS, LS, P_OF, act, actStop, blink, gazeStep, lipNow, lipSet, mouse, playVoiceAudio, previewMotion, restMouth, speakIndo, startCamera, startMic, stopMic, stopVoiceAudio, unlockVoiceAudio, updateTargets } = await (await import('./input/index.js?v=' + JS_V)).setupInput({
   $, DEG, EXPR, EXPR_TEST, JS_V, MODEL_NAME, PARAMS, ST, TAU, URLSET, USER, YAW_TEST, body, clamp, cur, eyeTune, keyMouth, kmVow, lerp, model,
   q, random, smoother, sstep, status, target, get setExpr() { return setExpr; }, get setMode() { return setMode; },
 });
@@ -518,8 +518,13 @@ window.__nadiaCtrl = {
   setExpr: (name) => { if (EXPR[name]) setExpr(name); },
   setMode: (m) => { if (m === 'mouse' || m === 'demo') setMode(m); },
   setMouse: (nx, ny) => {
-    mouse.x = clamp(+nx || 0, -1, 1);
-    mouse.y = clamp(+ny || 0, -1, 1);
+    const x2 = clamp(+nx || 0, -1, 1);
+    const y2 = clamp(+ny || 0, -1, 1);
+    if (Math.abs(x2 - mouse.x) > 0.008 || Math.abs(y2 - mouse.y) > 0.008) {
+      mouse.lastMoveMs = performance.now();
+    }
+    mouse.x = x2;
+    mouse.y = y2;
   },
   setFraming: (key, instant = false) => {
     const f = FRAMINGS[key] || FRAMINGS.full;
@@ -529,6 +534,7 @@ window.__nadiaCtrl = {
   nod: () => previewMotion(),
   speak: (text) => { if (typeof speakIndo === 'function') speakIndo(text); },
   playAudio: (arrayBuffer, onEnded) => playVoiceAudio(arrayBuffer, onEnded),
+  unlockAudio: () => unlockVoiceAudio(),
   stopAudio: () => stopVoiceAudio(),
   setMic: async (on) => {
     if (on) await startMic();

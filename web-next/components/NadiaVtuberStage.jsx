@@ -5,6 +5,7 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  MessageCircle,
   Mic,
   MicOff,
   Sparkles,
@@ -35,10 +36,84 @@ const SAPA_LINES = [
   "Hii bestie! Mau beresin tugas dulu atau cek saldo harian kita?",
 ];
 
+// Koleksi yapping random Gen-Z Nadia biar berasa ditemenin VTuber hidup di kamar
+const YAPPING_POOL = [
+  {
+    expr: "ぽかん",
+    text: "Eh do, random banget sih, tapi menurutmu nasi padang dibungkus tuh beneran lebih banyak apa cuma sugesti kita doang ya?",
+  },
+  {
+    expr: "にやり",
+    text: "Enak juga ya berdiri di dalam layar gini, nggak kena macet, nggak kehujanan... paling pegel berdiri dikit doang sih.",
+  },
+  {
+    expr: "ジト目",
+    text: "Jangan diem aja dong do, aku berasa kayak manekin etalase toko nih kalo dicuekin terus dari tadi.",
+  },
+  {
+    expr: "困り",
+    text: "Tiba-tiba kepikiran seblak kuah pedes deh... eh tapi aku kan AI ya, mana bisa makan kerupuk basah.",
+  },
+  {
+    expr: "ウインク",
+    text: "Kamu lagi fokus beneran apa lagi bengong mikirin masa depan nih? Serius amat mukanya aku liatin.",
+  },
+  {
+    expr: "にこ",
+    text: "Jujur hoodie item tuh outfit paling aman sedunia nggak sih, mau dipake tiap hari juga tetep aja keliatan keren.",
+  },
+  {
+    expr: "ジト目",
+    text: "Eh tegakin punggung dulu bentar do, duduk bungkuk mulu depan layar nanti jompo dini lho.",
+  },
+  {
+    expr: "にやり",
+    text: "Kadang aku heran deh, duit tuh keluarnya cepet banget kayak belut, giliran masuknya pelan kayak siput.",
+  },
+  {
+    expr: "笑顔",
+    text: "Sepi amat nih ruangan, untung ada aku yang rajin yapping sendiri biar kamu nggak ngantuk!",
+  },
+  {
+    expr: "蔑む",
+    text: "Plis jangan tiba-tiba buka aplikasi belanja terus checkout barang aneh-aneh ya, aku pantau saldo harianmu nih.",
+  },
+  {
+    expr: "にこ",
+    text: "Minum air putih dulu gih seteguk dua teguk, jangan nunggu haus banget baru minum ya do.",
+  },
+  {
+    expr: "てへ",
+    text: "Eh tadi aku mau ngomong sesuatu yang penting banget... lah malah lupa sendiri kan jadinya, kebanyakan mikir sih.",
+  },
+  {
+    expr: "ウインク",
+    text: "Santai aja kali do, nggak harus sempurna semua hari ini, yang penting jalan selangkah demi selangkah.",
+  },
+  {
+    expr: "ジト目",
+    text: "Ngeliatin kursor kamu mondar-mandir dari tadi lumayan bikin leher sama mata aku olahraga juga nih.",
+  },
+  {
+    expr: "笑顔",
+    text: "Kira-kira kalo aku ikut sparing badminton malem-malem bakal jago smash apa malah nyangkut net mulu ya?",
+  },
+  {
+    expr: "困り",
+    text: "Kalo kepala udah mulai ngebul jangan dipaksa terus ya, istirahat lima menit juga nggak bikin dunia runtuh kok.",
+  },
+  {
+    expr: "にやり",
+    text: "Jangan lupa kedip do, natap layar serius amat sampe kayak lagi adu tatap sama monitor.",
+  },
+  {
+    expr: "にこ",
+    text: "Enak ya jadi manusia bisa ngopi sore sambil dengerin lagu... aku mah cemilannya listrik sama kuota internet doang.",
+  },
+];
+
 const XP_CHEER_LINE = "Slay banget Aldo! XP kamu nambah lagi nih, semangat terus ya!";
 
-// Pecah balasan panjang menjadi kalimat pertama yang pendek (biar mulai ngomong <0.7 detik!)
-// diikuti kalimat selanjutnya yang di-prefetch paralel di belakang layar.
 function pecahKalimatStreaming(rawText) {
   const bersih = String(rawText || "")
     .split(/\n+⚡\s*Aksi\b/i)[0]
@@ -47,7 +122,7 @@ function pecahKalimatStreaming(rawText) {
     .trim()
     .slice(0, 340);
   if (!bersih) return [];
-  if (bersih.length <= 80) return [bersih];
+  if (bersih.length <= 85) return [bersih];
 
   const kalimat = bersih
     .split(/(?<=[.!?])\s+/)
@@ -57,7 +132,6 @@ function pecahKalimatStreaming(rawText) {
   if (kalimat.length === 0) return [bersih];
 
   const chunks = [];
-  // Pastikan chunk pertama pendek (<= 85 karakter) agar Time-To-First-Audio super cepat
   const first = kalimat[0];
   if (first.length <= 85) {
     chunks.push(first);
@@ -66,7 +140,7 @@ function pecahKalimatStreaming(rawText) {
     if (komaIdx >= 15 && komaIdx <= 80) {
       chunks.push(first.slice(0, komaIdx + 1).trim());
       kalimat[0] = first.slice(komaIdx + 2).trim();
-      kalimat.unshift(""); // placeholder untuk slice(1)
+      kalimat.unshift("");
     } else {
       const cut = first.lastIndexOf(" ", 78);
       chunks.push(first.slice(0, cut > 20 ? cut : 78).trim());
@@ -96,16 +170,24 @@ export default function NadiaVtuberStage({
   adminPin = "",
   mood = "semangat",
   level = 1,
+  sisaTugas = 0,
+  totalTugas = 0,
+  jamTidur = 0,
+  persenBudget = 0,
   speechEvent = null,
   onToast,
 }) {
   const stageRef = useRef(null);
   const iframeRef = useRef(null);
   const sapaIdxRef = useRef(0);
+  const yapDeckRef = useRef([]);
   const ttsCacheRef = useRef(new Map());
   const ttsRunIdRef = useRef(0);
   const ttsAbortRef = useRef(null);
   const prewarmedRef = useRef(false);
+  const visibleRef = useRef(true);
+  const pendingGestureLineRef = useRef(null);
+  const bubbleTimerRef = useRef(null);
 
   const [ready, setReady] = useState(false);
   const [framing, setFraming] = useState("full");
@@ -113,24 +195,44 @@ export default function NadiaVtuberStage({
   const [exprChoice, setExprChoice] = useState("auto");
   const [micOn, setMicOn] = useState(false);
   const [voiceOn, setVoiceOn] = useState(true);
+  const [yapOn, setYapOn] = useState(true);
   const [speaking, setSpeaking] = useState(false);
   const [loadingVoice, setLoadingVoice] = useState(false);
+  const [bubbleText, setBubbleText] = useState("");
 
   const voiceOnRef = useRef(voiceOn);
+  const yapOnRef = useRef(yapOn);
+  const speakingRef = useRef(speaking);
+  const loadingVoiceRef = useRef(loadingVoice);
   const adminPinRef = useRef(adminPin);
+  const exprChoiceRef = useRef(exprChoice);
+  const contextRef = useRef({ sisaTugas, totalTugas, jamTidur, persenBudget, mood });
+
+  useEffect(() => { voiceOnRef.current = voiceOn; }, [voiceOn]);
+  useEffect(() => { yapOnRef.current = yapOn; }, [yapOn]);
+  useEffect(() => { speakingRef.current = speaking; }, [speaking]);
+  useEffect(() => { loadingVoiceRef.current = loadingVoice; }, [loadingVoice]);
+  useEffect(() => { adminPinRef.current = adminPin; }, [adminPin]);
+  useEffect(() => { exprChoiceRef.current = exprChoice; }, [exprChoice]);
   useEffect(() => {
-    voiceOnRef.current = voiceOn;
-  }, [voiceOn]);
-  useEffect(() => {
-    adminPinRef.current = adminPin;
-  }, [adminPin]);
+    contextRef.current = { sisaTugas, totalTugas, jamTidur, persenBudget, mood };
+  }, [sisaTugas, totalTugas, jamTidur, persenBudget, mood]);
 
   useEffect(() => {
     try {
-      const saved = localStorage.getItem("nadiaVoiceOut");
-      if (saved === "0") setVoiceOn(false);
+      if (localStorage.getItem("nadiaVoiceOut") === "0") setVoiceOn(false);
+      if (localStorage.getItem("nadiaYapAuto") === "0") setYapOn(false);
     } catch {}
   }, []);
+
+  function showBubble(text, holdMs = 7000) {
+    const clean = String(text || "").split(/\n+⚡\s*Aksi\b/i)[0].trim();
+    setBubbleText(clean.length > 135 ? clean.slice(0, 132) + "..." : clean);
+    if (bubbleTimerRef.current) clearTimeout(bubbleTimerRef.current);
+    if (holdMs > 0) {
+      bubbleTimerRef.current = setTimeout(() => setBubbleText(""), holdMs);
+    }
+  }
 
   function callCtrl(fn) {
     const win = iframeRef.current?.contentWindow;
@@ -155,7 +257,7 @@ export default function NadiaVtuberStage({
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const buf = await res.arrayBuffer();
-    if (ttsCacheRef.current.size >= 30) {
+    if (ttsCacheRef.current.size >= 40) {
       const oldest = ttsCacheRef.current.keys().next().value;
       ttsCacheRef.current.delete(oldest);
     }
@@ -163,20 +265,89 @@ export default function NadiaVtuberStage({
     return buf;
   }
 
-  // Pre-warm suara sapaan di latar belakang begitu PIN terbuka agar klik Sapa pertama 0ms instan!
+  function ambilSatuYapping() {
+    const ctx = contextRef.current;
+    const jam = new Date().getHours();
+    const kontekstual = [];
+    if (jam >= 22 || jam < 4) {
+      kontekstual.push({
+        expr: "ジト目",
+        text: "Eh udah larut malem nih do... habis ini tidur ya, jangan keasyikan scroll sampe subuh lagi lho.",
+      });
+    }
+    if (ctx.sisaTugas > 0 && Math.random() < 0.35) {
+      kontekstual.push({
+        expr: "ウインク",
+        text: `Btw tugas kamu masih sisa ${ctx.sisaTugas} lagi tuh do, sikat satu yang paling gampang dulu yuk biar lega!`,
+      });
+    }
+    if (ctx.totalTugas > 0 && ctx.sisaTugas === 0 && Math.random() < 0.35) {
+      kontekstual.push({
+        expr: "笑顔",
+        text: "Semua tugas hari ini udah ludes beres lho, bangga banget sih aku liatnya, selamat bersantai ria bestie!",
+      });
+    }
+    if (ctx.jamTidur > 0 && ctx.jamTidur < 6 && Math.random() < 0.35) {
+      kontekstual.push({
+        expr: "困り",
+        text: `Tidurmu baru ${ctx.jamTidur} jam hari ini do, pelan-pelan aja kerjanya ya jangan kebanyakan kafein.`,
+      });
+    }
+    if (ctx.persenBudget >= 85 && Math.random() < 0.35) {
+      kontekstual.push({
+        expr: "蔑む",
+        text: `Eits inget ya, budget bulan ini udah kepake ${ctx.persenBudget} persen nih, tahan dulu godaan jajannya!`,
+      });
+    }
+
+    if (kontekstual.length > 0 && Math.random() < 0.35) {
+      return kontekstual[Math.floor(Math.random() * kontekstual.length)];
+    }
+
+    if (yapDeckRef.current.length === 0) {
+      const deck = [...YAPPING_POOL];
+      for (let i = deck.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [deck[i], deck[j]] = [deck[j], deck[i]];
+      }
+      yapDeckRef.current = deck;
+    }
+    return yapDeckRef.current.pop();
+  }
+
+  // Unlock Web Audio otomatis pada sentuhan / klik / ketikan pertama di mana pun pada halaman!
+  useEffect(() => {
+    if (!ready) return;
+    function onFirstGesture() {
+      callCtrl((c) => c.unlockAudio?.());
+      if (pendingGestureLineRef.current && !speakingRef.current && voiceOnRef.current) {
+        const pending = pendingGestureLineRef.current;
+        pendingGestureLineRef.current = null;
+        ucapkanDenganSuara(pending.text, pending.expr);
+      }
+    }
+    window.addEventListener("pointerdown", onFirstGesture, { passive: true });
+    window.addEventListener("keydown", onFirstGesture, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", onFirstGesture);
+      window.removeEventListener("keydown", onFirstGesture);
+    };
+  }, [ready]);
+
+  // Pre-warm suara sapaan + yapping pertama begitu dashboard terbuka
   useEffect(() => {
     if (!ready || !adminPin || !voiceOn || prewarmedRef.current) return;
     prewarmedRef.current = true;
     const ctrl = new AbortController();
     const timers = [];
-    const lines = [...SAPA_LINES, XP_CHEER_LINE];
+    const lines = [SAPA_LINES[0], YAPPING_POOL[0].text, YAPPING_POOL[2].text, XP_CHEER_LINE];
     lines.forEach((line, idx) => {
       const chunks = pecahKalimatStreaming(line);
       const t = setTimeout(() => {
         chunks.forEach((ch) => {
           ambilBufferTts(ch, ctrl.signal).catch(() => {});
         });
-      }, idx * 900);
+      }, idx * 950);
       timers.push(t);
     });
     return () => {
@@ -184,6 +355,50 @@ export default function NadiaVtuberStage({
       timers.forEach(clearTimeout);
     };
   }, [ready, adminPin, voiceOn]);
+
+  // Mesin Auto-Yapping Nadia: spontan ngoceh santai tanpa harus diklik!
+  useEffect(() => {
+    if (!ready || !adminPin || !yapOn) return;
+    let timerId = null;
+    let cancelled = false;
+
+    function jadwalkanYapBerikutnya(delayMs) {
+      timerId = setTimeout(async () => {
+        if (cancelled) return;
+        const fokusInput =
+          typeof document !== "undefined" &&
+          ["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName || "");
+
+        if (
+          !document.hidden &&
+          visibleRef.current &&
+          yapOnRef.current &&
+          !speakingRef.current &&
+          !loadingVoiceRef.current &&
+          !fokusInput
+        ) {
+          const item = ambilSatuYapping();
+          if (item) {
+            callCtrl((c) => c.nod());
+            await ucapkanDenganSuara(item.text, item.expr);
+          }
+        }
+        if (!cancelled) {
+          // Jeda natural acak 22 - 36 detik setelah selesai ngoceh agar terasa hidup & nggak robotik
+          const nextDelay = 22000 + Math.floor(Math.random() * 14000);
+          jadwalkanYapBerikutnya(nextDelay);
+        }
+      }, delayMs);
+    }
+
+    // Ocehan pertama langsung keluar 2.8 detik setelah panggung siap!
+    jadwalkanYapBerikutnya(2800);
+
+    return () => {
+      cancelled = true;
+      if (timerId) clearTimeout(timerId);
+    };
+  }, [ready, adminPin, yapOn]);
 
   function putarSatuChunk(audioBuf) {
     return new Promise((resolve, reject) => {
@@ -196,12 +411,18 @@ export default function NadiaVtuberStage({
     });
   }
 
-  async function ucapkanDenganSuara(teks) {
+  async function ucapkanDenganSuara(teks, tempExpr = null) {
     const kalimat = String(teks || "").trim();
     if (!kalimat) return;
 
+    if (tempExpr && exprChoiceRef.current === "auto") {
+      callCtrl((c) => c.setExpr(tempExpr));
+    }
+    showBubble(kalimat, 0);
+
     if (!voiceOnRef.current || !adminPinRef.current) {
       callCtrl((c) => c.speak(kalimat));
+      showBubble(kalimat, 6500);
       return;
     }
 
@@ -217,7 +438,6 @@ export default function NadiaVtuberStage({
     const firstCached = ttsCacheRef.current.has(chunks[0]);
     if (!firstCached) setLoadingVoice(true);
 
-    // Tembak SEMUA potongan kalimat secara paralel sehingga kalimat ke-2 siap saat kalimat ke-1 sedang diucapkan!
     const chunkPromises = chunks.map((ch) => ambilBufferTts(ch, abortCtrl.signal));
 
     try {
@@ -231,12 +451,21 @@ export default function NadiaVtuberStage({
       }
       if (ttsRunIdRef.current === runId) {
         setSpeaking(false);
+        showBubble(kalimat, 3500);
+        if (tempExpr && exprChoiceRef.current === "auto") {
+          callCtrl((c) => c.setExpr(MOOD_TO_EXPR[contextRef.current.mood] || "にこ"));
+        }
       }
     } catch (err) {
       if (err?.name === "AbortError" || ttsRunIdRef.current !== runId) return;
       setLoadingVoice(false);
       setSpeaking(false);
+      // Jika browser menahan autoplay sebelum klik pertama, gerakkan mulut + simpan untuk langsung bunyi di sentuhan pertama!
+      if (String(err?.message || "").includes("AUDIO_SUSPENDED")) {
+        pendingGestureLineRef.current = { text: kalimat, expr: tempExpr };
+      }
       callCtrl((c) => c.speak(kalimat));
+      showBubble(kalimat, 6000);
     }
   }
 
@@ -247,9 +476,9 @@ export default function NadiaVtuberStage({
       if (ev.data.type === "nadia-vtuber-ready") {
         setReady(true);
       } else if (ev.data.type === "nadia-vtuber-tap") {
-        const line = SAPA_LINES[sapaIdxRef.current % SAPA_LINES.length];
-        sapaIdxRef.current += 1;
-        ucapkanDenganSuara(line);
+        pendingGestureLineRef.current = null;
+        const item = ambilSatuYapping();
+        ucapkanDenganSuara(item.text, item.expr);
       }
     }
     window.addEventListener("message", onMsg);
@@ -290,12 +519,13 @@ export default function NadiaVtuberStage({
     };
   }, [ready, motionMode]);
 
-  // Pause WebGL render loop when scrolled off-screen to save GPU & mobile battery
+  // Pause WebGL render loop & yapping when scrolled off-screen
   useEffect(() => {
     const el = stageRef.current;
     if (!el || typeof IntersectionObserver === "undefined") return;
     const obs = new IntersectionObserver(
       ([entry]) => {
+        visibleRef.current = entry.isIntersecting;
         callCtrl((c) => c.setPaused(!entry.isIntersecting));
       },
       { threshold: 0.05 }
@@ -304,26 +534,22 @@ export default function NadiaVtuberStage({
     return () => obs.disconnect();
   }, [ready]);
 
-  // Sync expression with dashboard/chat mood when in "auto" expression mode
+  // Sync expression with dashboard/chat mood when in "auto" expression mode & not mid-yapping
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || speaking) return;
     if (exprChoice === "auto") {
       const targetExpr = MOOD_TO_EXPR[mood] || "通常";
       callCtrl((c) => c.setExpr(targetExpr));
     }
-  }, [ready, mood, exprChoice]);
+  }, [ready, mood, exprChoice, speaking]);
 
   // Trigger live voice + formant lip-sync + expression whenever Nadia replies in chat or celebrates XP
   useEffect(() => {
     if (!ready || !speechEvent?.id) return;
-    callCtrl((c) => {
-      if (speechEvent.mood && exprChoice === "auto") {
-        c.setExpr(MOOD_TO_EXPR[speechEvent.mood] || "にこ");
-      }
-      if (speechEvent.nod) c.nod();
-    });
+    pendingGestureLineRef.current = null;
+    if (speechEvent.nod) callCtrl((c) => c.nod());
     if (speechEvent.text) {
-      ucapkanDenganSuara(speechEvent.text);
+      ucapkanDenganSuara(speechEvent.text, MOOD_TO_EXPR[speechEvent.mood] || "にこ");
     }
   }, [ready, speechEvent]);
 
@@ -333,11 +559,17 @@ export default function NadiaVtuberStage({
     callCtrl((c) => c.setFraming(next));
   }
 
-  function handleModeToggle() {
-    const next = motionMode === "mouse" ? "demo" : "mouse";
-    setMotionMode(next);
-    callCtrl((c) => c.setMode(next));
-    onToast?.(next === "demo" ? "Nadia mode gerak mandiri (Auto Live)" : "Nadia mengikuti arah kursormu");
+  function handleYapToggle() {
+    const next = !yapOn;
+    setYapOn(next);
+    try {
+      localStorage.setItem("nadiaYapAuto", next ? "1" : "0");
+    } catch {}
+    onToast?.(
+      next
+        ? "Mode Yapping Nadia aktif! Nadia bakal spontan ngoceh nemenin kamu."
+        : "Mode Yapping otomatis dimatikan."
+    );
   }
 
   function handleSelectExpr(pill) {
@@ -376,25 +608,29 @@ export default function NadiaVtuberStage({
       callCtrl((c) => c.stopAudio());
       setSpeaking(false);
       setLoadingVoice(false);
-      onToast?.("Suara Nadia di-mute (mode lip-sync hening).");
+      onToast?.("Suara Nadia di-mute (tetap yapping pakai teks bubble).");
     } else {
-      onToast?.("Suara Nadia aktif! Klik Sapa atau chat buat dengar suaranya.");
+      callCtrl((c) => c.unlockAudio?.());
+      onToast?.("Suara Nadia aktif!");
     }
   }
 
   function handleSapa() {
-    const line = SAPA_LINES[sapaIdxRef.current % SAPA_LINES.length];
-    sapaIdxRef.current += 1;
-    callCtrl((c) => c.nod());
-    ucapkanDenganSuara(line);
+    pendingGestureLineRef.current = null;
+    callCtrl((c) => {
+      c.unlockAudio?.();
+      c.nod();
+    });
+    const item = ambilSatuYapping();
+    ucapkanDenganSuara(item.text, item.expr);
   }
 
   return (
     <div
       ref={stageRef}
-      className="rpg-card rpg-surface relative flex flex-col justify-between overflow-hidden rounded-3xl border-2 border-white/85 bg-gradient-to-b from-emerald-50/75 via-white/90 to-amber-50/60 p-3.5 sm:p-4 shadow-pop backdrop-blur-md min-h-[320px] sm:min-h-[360px]"
+      className="rpg-card rpg-surface relative flex flex-col justify-between overflow-hidden rounded-3xl border-2 border-white/85 bg-gradient-to-b from-emerald-50/75 via-white/90 to-amber-50/60 p-3.5 sm:p-4 shadow-pop backdrop-blur-md min-h-[330px] sm:min-h-[370px]"
     >
-      {/* Top Status & Camera Framing Bar */}
+      {/* Top Status & Controls */}
       <div className="relative z-10 flex flex-wrap items-center justify-between gap-1.5">
         <div className="inline-flex items-center gap-1.5 rounded-full bg-white/90 px-2.5 py-1 text-[11px] font-extrabold text-forest-900 border border-emerald-200/80 shadow-sm rpg-surface-soft">
           <span
@@ -402,7 +638,7 @@ export default function NadiaVtuberStage({
               speaking ? "bg-amber-500 animate-ping" : "bg-emerald-500 animate-pulse"
             }`}
           />
-          <span>{speaking ? "Nadia Bicara..." : "Nadia 2D Live"}</span>
+          <span>{speaking ? "Nadia Yapping..." : "Nadia 2D Live"}</span>
           <span className="rounded-full bg-forest-950 px-1.5 py-0.2 text-[10px] text-amber-300">
             Lv.{level}
           </span>
@@ -411,23 +647,24 @@ export default function NadiaVtuberStage({
         <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={handleModeToggle}
-            aria-pressed={motionMode === "demo"}
-            title="Ganti mode mengikuti kursor atau gerak mandiri"
-            className={`rounded-full px-2.5 py-1 text-[10px] font-bold border transition ${
-              motionMode === "demo"
+            onClick={handleYapToggle}
+            aria-pressed={yapOn}
+            title={yapOn ? "Auto-Yapping Aktif (Klik untuk tenang)" : "Auto-Yapping Mati (Klik untuk nyalakan)"}
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold border transition ${
+              yapOn
                 ? "bg-forest-900 text-white border-forest-900 shadow-sm"
-                : "bg-white/90 text-slate-600 border-slate-200/80 hover:text-forest-900 rpg-surface-soft"
+                : "bg-white/90 text-slate-500 border-slate-200/80 hover:text-forest-900 rpg-surface-soft"
             }`}
           >
-            {motionMode === "demo" ? "Auto" : "Kursor"}
+            <MessageCircle className="h-2.5 w-2.5" />
+            {yapOn ? "Yap ON" : "Yap OFF"}
           </button>
           <button
             type="button"
             onClick={handleSapa}
             disabled={loadingVoice}
-            aria-label="Sapa Nadia dengan suara dan gerakan"
-            title="Sapa Nadia (dengan Suara)"
+            aria-label="Pancing Nadia ngoceh lagi sekarang"
+            title="Pancing Nadia Yapping Sekarang"
             className="inline-flex items-center gap-1 rounded-full bg-white/90 px-2.5 py-1 text-[10px] font-bold text-forest-900 border border-slate-200/80 transition hover:bg-emerald-50 disabled:opacity-60 rpg-surface-soft"
           >
             {loadingVoice ? (
@@ -435,7 +672,7 @@ export default function NadiaVtuberStage({
             ) : (
               <Sparkles className="h-3 w-3 text-emerald-600" />
             )}
-            Sapa
+            Yap!
           </button>
           <button
             type="button"
@@ -488,7 +725,7 @@ export default function NadiaVtuberStage({
       </div>
 
       {/* Live Transparent WebGL2 Canvas Stage */}
-      <div className="relative flex-1 min-h-[235px] sm:min-h-[270px] w-full flex items-center justify-center">
+      <div className="relative flex-1 min-h-[245px] sm:min-h-[280px] w-full flex items-center justify-center">
         {framing === "full" && (
           <div
             aria-hidden="true"
@@ -523,6 +760,17 @@ export default function NadiaVtuberStage({
           }`}
           allow="microphone; autoplay"
         />
+
+        {/* Floating VTuber Subtitle Bubble saat Nadia lagi yapping / ngomong */}
+        {bubbleText && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none absolute inset-x-2.5 bottom-2 z-20 mx-auto max-w-sm rounded-2xl border border-emerald-200/90 bg-white/95 px-3 py-2 text-center text-[11px] font-semibold leading-snug text-forest-950 shadow-pop backdrop-blur-md animate-modal-in rpg-surface"
+          >
+            &ldquo;{bubbleText}&rdquo;
+          </div>
+        )}
       </div>
 
       {/* Bottom Expression Pills */}

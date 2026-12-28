@@ -171,11 +171,22 @@ export function createTtsLipSyncPlayer() {
     playing = false;
   }
 
+  async function unlock() {
+    const ctx = ensureAudio();
+    if (ctx.state === 'suspended') {
+      try { await ctx.resume(); } catch {}
+    }
+    return ctx.state === 'running';
+  }
+
   async function playBuffer(arrayBuffer, onEnded) {
     stop();
     const ctx = ensureAudio();
     if (ctx.state === 'suspended') {
-      await ctx.resume();
+      try { await ctx.resume(); } catch {}
+    }
+    if (ctx.state !== 'running') {
+      throw new Error('AUDIO_SUSPENDED');
     }
     const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
     const src = ctx.createBufferSource();
@@ -196,6 +207,7 @@ export function createTtsLipSyncPlayer() {
 
   return {
     playBuffer,
+    unlock,
     stop,
     isPlaying: () => playing,
     read: () => (reader ? reader.read() : { vol: 0, voiced: 0, w: { a: 0, i: 0, u: 0, e: 0, o: 0 } }),

@@ -1064,6 +1064,10 @@ export default function DashboardPage() {
                   adminPin={adminPin}
                   mood={chatMoodOverride || nadiaState.mood}
                   level={levelSekarang}
+                  sisaTugas={sisaTugas}
+                  totalTugas={totalTugas}
+                  jamTidur={Number(kesehatan?.jam_tidur) || 0}
+                  persenBudget={persenBudget}
                   speechEvent={vtuberSpeech}
                   onToast={showToast}
                 />

@@ -204,5 +204,5 @@ export async function setupMic(env) {
     oneHot[LS.VOWELS[k % 5]] = 1;
     applyVowels(oneHot, Math.pow(Math.sin(Math.PI * clamp((t - k) / 0.85, 0, 1)), 0.6), 1);
   }
-  return { LS, lipSet, KM_SHAPE, KM_SHAPE_INIT, KM_SHAPE_KEY, KM_SHAPE_KEYS, P_OF, lipNow, oneHot, applyVowels, restMouth, buildLine, speakIndo, playVoiceAudio, stopVoiceAudio, trackTtsAudio, startMic, stopMic, trackMic, trackTalkDemo, trackLipDemo };
+  return { LS, lipSet, KM_SHAPE, KM_SHAPE_INIT, KM_SHAPE_KEY, KM_SHAPE_KEYS, P_OF, lipNow, oneHot, applyVowels, restMouth, buildLine, speakIndo, playVoiceAudio, stopVoiceAudio, unlockVoiceAudio: () => ttsPlayer.unlock(), trackTtsAudio, startMic, stopMic, trackMic, trackTalkDemo, trackLipDemo };
 }
