@@ -23,7 +23,7 @@ export async function setupInput(env) {
   Object.assign(I, await (await import('./camera.js' + V)).setupCamera(env, I));
   Object.assign(I, await (await import('./mic.js' + V)).setupMic(env));
   Object.assign(I, (await import('./demo.js' + V)).setupDemo(env, I));
-  const { autoBlink, autoGaze, saccade, wob, LS, oneHot, applyVowels, trackMic, trackTalkDemo, trackLipDemo, trackCamera, runDemo, act } = I;
+  const { autoBlink, autoGaze, saccade, wob, LS, oneHot, applyVowels, trackMic, trackTtsAudio, trackTalkDemo, trackLipDemo, trackCamera, runDemo, act } = I;
   const MOUSE_ROLL = typeof model.mouseRoll === 'number' ? model.mouseRoll : 1;   // マウスの左右で、首をかしげる量の倍率（書かなければ 1）
 
   function updateTargets(time) {
@@ -33,6 +33,7 @@ export async function setupInput(env) {
       return;
     }
     if (ST.shapeEdit) { for (const v of LS.VOWELS) oneHot[v] = v === ST.shapeEdit ? 1 : 0; applyVowels(oneHot, 1, 1, 1); }
+    else if (ST.ttsPlaying) trackTtsAudio();
     else if (ST.micOn && ST.lip) trackMic();
     else if (ST.talkDemo >= 0) trackTalkDemo(time);
     else if (ST.lipDemo >= 0) trackLipDemo(time);
@@ -73,5 +74,5 @@ export async function setupInput(env) {
     const bl = autoBlink(time), ed = ST.mode === 'demo';
     target.eyeR = Math.min(bl * (ed ? act.eyeR : 1), 1.2); target.eyeL = Math.min(bl * (ed ? act.eyeL : 1), 1.2);
   }
-  return { GAZE_SPRING: I.GAZE_SPRING, KM_SHAPE: I.KM_SHAPE, KM_SHAPE_INIT: I.KM_SHAPE_INIT, KM_SHAPE_KEY: I.KM_SHAPE_KEY, KM_SHAPE_KEYS: I.KM_SHAPE_KEYS, LS, P_OF: I.P_OF, act, actStop: I.actStop, blink: I.blink, gazeStep: I.gazeStep, lipNow: I.lipNow, lipSet: I.lipSet, mouse, previewMotion, restMouth: I.restMouth, speakIndo: I.speakIndo, startCamera: I.startCamera, startMic: I.startMic, stopMic: I.stopMic, updateTargets };
+  return { GAZE_SPRING: I.GAZE_SPRING, KM_SHAPE: I.KM_SHAPE, KM_SHAPE_INIT: I.KM_SHAPE_INIT, KM_SHAPE_KEY: I.KM_SHAPE_KEY, KM_SHAPE_KEYS: I.KM_SHAPE_KEYS, LS, P_OF: I.P_OF, act, actStop: I.actStop, blink: I.blink, gazeStep: I.gazeStep, lipNow: I.lipNow, lipSet: I.lipSet, mouse, playVoiceAudio: I.playVoiceAudio, previewMotion, restMouth: I.restMouth, speakIndo: I.speakIndo, startCamera: I.startCamera, startMic: I.startMic, stopMic: I.stopMic, stopVoiceAudio: I.stopVoiceAudio, updateTargets };
 }

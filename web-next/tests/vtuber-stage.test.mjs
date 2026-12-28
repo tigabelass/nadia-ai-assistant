@@ -28,10 +28,13 @@ describe("Nadia 2D WebGL2 VTuber dashboard integration", () => {
     }
   });
 
-  it("NadiaVtuberStage terpasang di DashboardPage dan terhubung ke mood & lip-sync chat", () => {
+  it("NadiaVtuberStage terpasang di DashboardPage dan terhubung ke mood, TTS suara, & formant lip-sync", () => {
     const stageSrc = fs.readFileSync(path.resolve("components/NadiaVtuberStage.jsx"), "utf8");
+    const lipsyncSrc = fs.readFileSync(path.resolve("public/vtuber/js/lipsync.js"), "utf8");
     const pageSrc = fs.readFileSync(path.resolve("app/page.jsx"), "utf8");
     assert.match(stageSrc, /\/vtuber\/embed\.html\?model=nadia/);
+    assert.match(stageSrc, /\/api\/tts/);
+    assert.match(lipsyncSrc, /createTtsLipSyncPlayer/);
     assert.match(pageSrc, /<NadiaVtuberStage/);
     assert.match(pageSrc, /speechEvent=\{vtuberSpeech\}/);
   });

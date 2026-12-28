@@ -10,7 +10,9 @@ export async function setupMic(env) {
   // 同じ「あ」でも、笑顔なら弓なりに、怒りなら山形になる
   const LS = await import('../lipsync.js?v=' + JS_V);
   const lipSet = LS.loadSettings();
+  const ttsPlayer = LS.createTtsLipSyncPlayer();
   ST.lip = null;
+  ST.ttsPlaying = false;
   // 母音ごとの、口の開き（mouthOpen）と幅（mouthWidth）。初期値は model.json の mouthShapes（キャラの設定。開き・幅のほかの項目は、
   // 式で描く口（前の作り方。外した）の値で、使わない）。口パクで、どのキーをどれだけ開くかに使う
   const SHAPE_KEYS = [
@@ -77,6 +79,39 @@ export async function setupMic(env) {
   }
   function trackMic() {
     const r = ST.lip.read();
+    applyVowels(r.w, r.vol, r.voiced);
+  }
+  async function playVoiceAudio(arrayBuffer, onEnded) {
+    ST.talkDemo = -1;
+    ST.talkOnce = false;
+    ST.ttsPlaying = true;
+    try {
+      await ttsPlayer.playBuffer(arrayBuffer, () => {
+        ST.ttsPlaying = false;
+        restMouth();
+        if (onEnded) onEnded();
+      });
+      return true;
+    } catch (err) {
+      ST.ttsPlaying = false;
+      restMouth();
+      throw err;
+    }
+  }
+  function stopVoiceAudio() {
+    ttsPlayer.stop();
+    ST.ttsPlaying = false;
+    ST.talkDemo = -1;
+    ST.talkOnce = false;
+    restMouth();
+  }
+  function trackTtsAudio() {
+    if (!ttsPlayer.isPlaying()) {
+      ST.ttsPlaying = false;
+      restMouth();
+      return;
+    }
+    const r = ttsPlayer.read();
     applyVowels(r.w, r.vol, r.voiced);
   }
   // 口パクデモ: 音は出さず、せりふ（ひらがな）の母音どおりに口を動かす。操作パネルのボタン、または ?talkdemo=1
@@ -169,5 +204,5 @@ export async function setupMic(env) {
     oneHot[LS.VOWELS[k % 5]] = 1;
     applyVowels(oneHot, Math.pow(Math.sin(Math.PI * clamp((t - k) / 0.85, 0, 1)), 0.6), 1);
   }
-  return { LS, lipSet, KM_SHAPE, KM_SHAPE_INIT, KM_SHAPE_KEY, KM_SHAPE_KEYS, P_OF, lipNow, oneHot, applyVowels, restMouth, buildLine, speakIndo, startMic, stopMic, trackMic, trackTalkDemo, trackLipDemo };
+  return { LS, lipSet, KM_SHAPE, KM_SHAPE_INIT, KM_SHAPE_KEY, KM_SHAPE_KEYS, P_OF, lipNow, oneHot, applyVowels, restMouth, buildLine, speakIndo, playVoiceAudio, stopVoiceAudio, trackTtsAudio, startMic, stopMic, trackMic, trackTalkDemo, trackLipDemo };
 }

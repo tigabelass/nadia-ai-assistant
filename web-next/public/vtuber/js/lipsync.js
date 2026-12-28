@@ -63,12 +63,7 @@ export function pickF2(pk, f1) {
   return best;
 }
 
-export async function startLipSync(settings = loadSettings()) {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: false } });
-  const ac = new AudioContext();
-  const an = ac.createAnalyser();
-  an.fftSize = 2048; an.smoothingTimeConstant = 0;
-  ac.createMediaStreamSource(stream).connect(an);
+export function createAnalyserReader(ac, an, settings = loadSettings()) {
   const buf = new Float32Array(an.fftSize);
   const dec = Math.max(1, Math.round(ac.sampleRate / 11025)), fs = ac.sampleRate / dec;
   const n = Math.floor(buf.length / dec), x = new Float64Array(n);
@@ -86,8 +81,7 @@ export async function startLipSync(settings = loadSettings()) {
     let sum = 0, zc = 0;
     for (let i = 0; i < buf.length; i++) { sum += buf[i] * buf[i]; if (i && (buf[i] >= 0) !== (buf[i - 1] >= 0)) zc++; }
     const rms = Math.sqrt(sum / buf.length);
-    const zcr = (zc * ac.sampleRate) / (2 * buf.length);                 // おおよその周波数（高いと、さ行などの息の音）
-    // 間引き（平均でならしてから落とす）→ 高域を持ち上げる → 窓
+    const zcr = (zc * ac.sampleRate) / (2 * buf.length);
     let prev = 0;
     for (let i = 0; i < n; i++) {
       let s = 0; for (let j = 0; j < dec; j++) s += buf[i * dec + j];
@@ -111,7 +105,6 @@ export async function startLipSync(settings = loadSettings()) {
     const r = analyse();
     const level = Math.min(1, Math.max(0, (r.rms - settings.gate) / (settings.gate * 9)) * settings.gain);
     const ok = r.f1 > 0 && r.f2 > 0 && r.zcr < 3000;
-    // 音量は、上がるときは速く、下がるときは少しゆっくり（語尾でぱたんと閉じない）
     st.vol += (level - st.vol) * (1 - Math.exp(-dt / (level > st.vol ? 0.03 : 0.075)));
     st.voiced += ((ok && level > 0.02 ? 1 : 0) - st.voiced) * (1 - Math.exp(-dt / 0.05));
     if (ok && level > 0.02) {
@@ -128,7 +121,6 @@ export async function startLipSync(settings = loadSettings()) {
     }
     return st;
   }
-  // 今の声を、母音 v の中心として覚える（ms ミリ秒のあいだ集める）。read() が毎フレーム呼ばれていること
   function calibrate(v, ms = 1000) {
     return new Promise((resolve) => {
       cal = { v, n: 0, f1: 0, f2: 0 };
@@ -141,5 +133,71 @@ export async function startLipSync(settings = loadSettings()) {
       }, ms);
     });
   }
-  return { read, calibrate, settings, stop: () => { for (const t of stream.getTracks()) t.stop(); ac.close(); } };
+  return { read, calibrate, settings };
+}
+
+export async function startLipSync(settings = loadSettings()) {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: false } });
+  const ac = new AudioContext();
+  const an = ac.createAnalyser();
+  an.fftSize = 2048; an.smoothingTimeConstant = 0;
+  ac.createMediaStreamSource(stream).connect(an);
+  const reader = createAnalyserReader(ac, an, settings);
+  return { ...reader, stop: () => { for (const t of stream.getTracks()) t.stop(); ac.close(); } };
+}
+
+export function createTtsLipSyncPlayer() {
+  let ac = null, an = null, reader = null, currentSrc = null, playing = false;
+  const ttsSettings = { gate: 0.008, gain: 1.35, scale: 1.22, centers: null };
+
+  function ensureAudio() {
+    if (!ac) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      ac = new Ctx();
+      an = ac.createAnalyser();
+      an.fftSize = 2048;
+      an.smoothingTimeConstant = 0;
+      an.connect(ac.destination);
+      reader = createAnalyserReader(ac, an, ttsSettings);
+    }
+    return ac;
+  }
+
+  function stop() {
+    if (currentSrc) {
+      try { currentSrc.onended = null; currentSrc.stop(); currentSrc.disconnect(); } catch {}
+      currentSrc = null;
+    }
+    playing = false;
+  }
+
+  async function playBuffer(arrayBuffer, onEnded) {
+    stop();
+    const ctx = ensureAudio();
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+    const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    const src = ctx.createBufferSource();
+    src.buffer = decoded;
+    src.connect(an);
+    currentSrc = src;
+    playing = true;
+    src.onended = () => {
+      if (currentSrc === src) {
+        currentSrc = null;
+        playing = false;
+      }
+      if (onEnded) onEnded();
+    };
+    src.start(0);
+    return true;
+  }
+
+  return {
+    playBuffer,
+    stop,
+    isPlaying: () => playing,
+    read: () => (reader ? reader.read() : { vol: 0, voiced: 0, w: { a: 0, i: 0, u: 0, e: 0, o: 0 } }),
+  };
 }

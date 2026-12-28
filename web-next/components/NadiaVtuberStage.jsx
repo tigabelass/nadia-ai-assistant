@@ -1,7 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Maximize2, Minimize2, Mic, MicOff, Sparkles, Volume2 } from "lucide-react";
+import {
+  Loader2,
+  Maximize2,
+  Minimize2,
+  Mic,
+  MicOff,
+  Sparkles,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 
 const MOOD_TO_EXPR = {
   senang: "笑顔",
@@ -27,6 +36,8 @@ const SAPA_LINES = [
 ];
 
 export default function NadiaVtuberStage({
+  apiBase = "",
+  adminPin = "",
   mood = "semangat",
   level = 1,
   speechEvent = null,
@@ -35,12 +46,33 @@ export default function NadiaVtuberStage({
   const stageRef = useRef(null);
   const iframeRef = useRef(null);
   const sapaIdxRef = useRef(0);
+  const ttsCacheRef = useRef(new Map());
+  const ttsAbortRef = useRef(null);
 
   const [ready, setReady] = useState(false);
   const [framing, setFraming] = useState("full");
   const [motionMode, setMotionMode] = useState("mouse");
   const [exprChoice, setExprChoice] = useState("auto");
   const [micOn, setMicOn] = useState(false);
+  const [voiceOn, setVoiceOn] = useState(true);
+  const [speaking, setSpeaking] = useState(false);
+  const [loadingVoice, setLoadingVoice] = useState(false);
+
+  const voiceOnRef = useRef(voiceOn);
+  const adminPinRef = useRef(adminPin);
+  useEffect(() => {
+    voiceOnRef.current = voiceOn;
+  }, [voiceOn]);
+  useEffect(() => {
+    adminPinRef.current = adminPin;
+  }, [adminPin]);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("nadiaVoiceOut");
+      if (saved === "0") setVoiceOn(false);
+    } catch {}
+  }, []);
 
   function callCtrl(fn) {
     const win = iframeRef.current?.contentWindow;
@@ -48,6 +80,58 @@ export default function NadiaVtuberStage({
       return fn(win.__nadiaCtrl);
     }
     return undefined;
+  }
+
+  async function ucapkanDenganSuara(teks) {
+    const kalimat = String(teks || "").trim();
+    if (!kalimat) return;
+
+    if (!voiceOnRef.current || !adminPinRef.current) {
+      callCtrl((c) => c.speak(kalimat));
+      return;
+    }
+
+    if (ttsAbortRef.current) {
+      ttsAbortRef.current.abort();
+    }
+    const abortCtrl = new AbortController();
+    ttsAbortRef.current = abortCtrl;
+
+    try {
+      let audioBuf = ttsCacheRef.current.get(kalimat);
+      if (!audioBuf) {
+        setLoadingVoice(true);
+        const res = await fetch(`${apiBase}/api/tts`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Admin-Pin": adminPinRef.current,
+          },
+          body: JSON.stringify({ teks: kalimat }),
+          signal: abortCtrl.signal,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        audioBuf = await res.arrayBuffer();
+        if (ttsCacheRef.current.size >= 15) {
+          const oldest = ttsCacheRef.current.keys().next().value;
+          ttsCacheRef.current.delete(oldest);
+        }
+        ttsCacheRef.current.set(kalimat, audioBuf);
+      }
+      if (abortCtrl.signal.aborted) return;
+      setLoadingVoice(false);
+      setSpeaking(true);
+      await callCtrl((c) =>
+        c.playAudio(audioBuf, () => {
+          setSpeaking(false);
+        })
+      );
+    } catch (err) {
+      if (err?.name === "AbortError") return;
+      setLoadingVoice(false);
+      setSpeaking(false);
+      callCtrl((c) => c.speak(kalimat));
+    }
   }
 
   // Listen for iframe ready & tap events
@@ -59,7 +143,7 @@ export default function NadiaVtuberStage({
       } else if (ev.data.type === "nadia-vtuber-tap") {
         const line = SAPA_LINES[sapaIdxRef.current % SAPA_LINES.length];
         sapaIdxRef.current += 1;
-        callCtrl((c) => c.speak(line));
+        ucapkanDenganSuara(line);
       }
     }
     window.addEventListener("message", onMsg);
@@ -123,7 +207,7 @@ export default function NadiaVtuberStage({
     }
   }, [ready, mood, exprChoice]);
 
-  // Trigger live lip-sync + expression whenever Nadia replies in chat or celebrates XP
+  // Trigger live voice + formant lip-sync + expression whenever Nadia replies in chat or celebrates XP
   useEffect(() => {
     if (!ready || !speechEvent?.id) return;
     callCtrl((c) => {
@@ -131,9 +215,11 @@ export default function NadiaVtuberStage({
         c.setExpr(MOOD_TO_EXPR[speechEvent.mood] || "にこ");
       }
       if (speechEvent.nod) c.nod();
-      if (speechEvent.text) c.speak(speechEvent.text);
     });
-  }, [ready, speechEvent, exprChoice]);
+    if (speechEvent.text) {
+      ucapkanDenganSuara(speechEvent.text);
+    }
+  }, [ready, speechEvent]);
 
   function handleFramingToggle() {
     const next = framing === "full" ? "bust" : "full";
@@ -172,13 +258,28 @@ export default function NadiaVtuberStage({
     }
   }
 
+  function handleVoiceToggle() {
+    const next = !voiceOn;
+    setVoiceOn(next);
+    try {
+      localStorage.setItem("nadiaVoiceOut", next ? "1" : "0");
+    } catch {}
+    if (!next) {
+      if (ttsAbortRef.current) ttsAbortRef.current.abort();
+      callCtrl((c) => c.stopAudio());
+      setSpeaking(false);
+      setLoadingVoice(false);
+      onToast?.("Suara Nadia di-mute (mode lip-sync hening).");
+    } else {
+      onToast?.("Suara Nadia aktif! Klik Sapa atau chat buat dengar suaranya.");
+    }
+  }
+
   function handleSapa() {
     const line = SAPA_LINES[sapaIdxRef.current % SAPA_LINES.length];
     sapaIdxRef.current += 1;
-    callCtrl((c) => {
-      c.nod();
-      c.speak(line);
-    });
+    callCtrl((c) => c.nod());
+    ucapkanDenganSuara(line);
   }
 
   return (
@@ -187,10 +288,14 @@ export default function NadiaVtuberStage({
       className="rpg-card rpg-surface relative flex flex-col justify-between overflow-hidden rounded-3xl border-2 border-white/85 bg-gradient-to-b from-emerald-50/75 via-white/90 to-amber-50/60 p-3.5 sm:p-4 shadow-pop backdrop-blur-md min-h-[320px] sm:min-h-[360px]"
     >
       {/* Top Status & Camera Framing Bar */}
-      <div className="relative z-10 flex items-center justify-between gap-2">
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-1.5">
         <div className="inline-flex items-center gap-1.5 rounded-full bg-white/90 px-2.5 py-1 text-[11px] font-extrabold text-forest-900 border border-emerald-200/80 shadow-sm rpg-surface-soft">
-          <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-          <span>Nadia 2D Live</span>
+          <span
+            className={`h-2 w-2 rounded-full ${
+              speaking ? "bg-amber-500 animate-ping" : "bg-emerald-500 animate-pulse"
+            }`}
+          />
+          <span>{speaking ? "Nadia Bicara..." : "Nadia 2D Live"}</span>
           <span className="rounded-full bg-forest-950 px-1.5 py-0.2 text-[10px] text-amber-300">
             Lv.{level}
           </span>
@@ -213,19 +318,38 @@ export default function NadiaVtuberStage({
           <button
             type="button"
             onClick={handleSapa}
-            aria-label="Sapa Nadia dengan gerakan dan lip-sync"
-            title="Sapa Nadia"
-            className="inline-flex items-center gap-1 rounded-full bg-white/90 px-2.5 py-1 text-[10px] font-bold text-forest-900 border border-slate-200/80 transition hover:bg-emerald-50 rpg-surface-soft"
+            disabled={loadingVoice}
+            aria-label="Sapa Nadia dengan suara dan gerakan"
+            title="Sapa Nadia (dengan Suara)"
+            className="inline-flex items-center gap-1 rounded-full bg-white/90 px-2.5 py-1 text-[10px] font-bold text-forest-900 border border-slate-200/80 transition hover:bg-emerald-50 disabled:opacity-60 rpg-surface-soft"
           >
-            <Volume2 className="h-3 w-3 text-emerald-600" />
+            {loadingVoice ? (
+              <Loader2 className="h-3 w-3 animate-spin text-emerald-600" />
+            ) : (
+              <Sparkles className="h-3 w-3 text-emerald-600" />
+            )}
             Sapa
+          </button>
+          <button
+            type="button"
+            onClick={handleVoiceToggle}
+            aria-pressed={voiceOn}
+            aria-label={voiceOn ? "Matikan suara Nadia" : "Nyalakan suara Nadia"}
+            title={voiceOn ? "Suara Nadia: ON (Klik untuk Mute)" : "Suara Nadia: Mute (Klik untuk ON)"}
+            className={`inline-flex items-center justify-center rounded-full p-1.5 border transition ${
+              voiceOn
+                ? "bg-emerald-50 text-emerald-800 border-emerald-300 shadow-sm"
+                : "bg-white/90 text-slate-400 border-slate-200/80 hover:text-forest-900 rpg-surface-soft"
+            }`}
+          >
+            {voiceOn ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
           </button>
           <button
             type="button"
             onClick={handleMicToggle}
             aria-pressed={micOn}
             aria-label={micOn ? "Matikan mikrofon lip-sync" : "Nyalakan mikrofon lip-sync"}
-            title="Lip-Sync Mikrofon"
+            title="Lip-Sync Mikrofon Kamu"
             className={`inline-flex items-center justify-center rounded-full p-1.5 border transition ${
               micOn
                 ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
@@ -258,7 +382,6 @@ export default function NadiaVtuberStage({
 
       {/* Live Transparent WebGL2 Canvas Stage */}
       <div className="relative flex-1 min-h-[235px] sm:min-h-[270px] w-full flex items-center justify-center">
-        {/* Ground shadow under sneakers in Full-Body view */}
         {framing === "full" && (
           <div
             aria-hidden="true"
@@ -266,7 +389,6 @@ export default function NadiaVtuberStage({
           />
         )}
 
-        {/* Fallback / Skeleton while WebGL2 textures stream in */}
         {!ready && (
           <div
             role="status"
@@ -292,7 +414,7 @@ export default function NadiaVtuberStage({
           className={`absolute inset-0 h-full w-full border-0 bg-transparent transition-opacity duration-500 ${
             ready ? "opacity-100" : "opacity-0"
           }`}
-          allow="microphone"
+          allow="microphone; autoplay"
         />
       </div>
 

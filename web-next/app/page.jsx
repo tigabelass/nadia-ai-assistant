@@ -1060,6 +1060,8 @@ export default function DashboardPage() {
             <div className="min-w-0 xl:col-span-5 flex">
               <div className="w-full">
                 <NadiaVtuberStage
+                  apiBase={API_BASE}
+                  adminPin={adminPin}
                   mood={chatMoodOverride || nadiaState.mood}
                   level={levelSekarang}
                   speechEvent={vtuberSpeech}
