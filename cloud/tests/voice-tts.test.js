@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   siapkanTeksSuaraNadia,
   pcm16KeMp3,
+  pcm16KeWav,
+  resetCacheModelTts,
   sintesisSuaraNadia,
   kelolaPengaturanSuara,
   sisipkanTombolDengarSuara,
@@ -29,13 +31,19 @@ describe("voice-tts Nadia (Gemini Native TTS + MP3 + Telegram Voice Note)", () =
     assert.doesNotMatch(hasil, /https:\/\/|⚡|Aksi Nadia|\*\*/i);
   });
 
-  it("pcm16KeMp3 mengonversi raw PCM16LE 24kHz menjadi frame MP3 valid", () => {
+  it("pcm16KeMp3 & pcm16KeWav mengonversi raw PCM16LE 24kHz menjadi MP3 dan WAV valid", () => {
+    resetCacheModelTts();
     const pcm = new Uint8Array(Buffer.from(buatPcmDummyBase64(6000), "base64"));
     const mp3 = pcm16KeMp3(pcm, 24000, 64);
     assert.ok(mp3 instanceof Uint8Array);
     assert.ok(mp3.byteLength > 200, "Output MP3 harus berisi frame audio");
     assert.equal(mp3[0], 0xff, "Sync word byte pertama MP3 harus 0xFF");
     assert.equal(mp3[1] & 0xe0, 0xe0, "Sync word byte kedua MP3 harus memiliki bit 0xE0");
+
+    const wav = pcm16KeWav(pcm, 24000);
+    assert.equal(Buffer.from(wav.slice(0, 4)).toString("ascii"), "RIFF");
+    assert.equal(Buffer.from(wav.slice(8, 12)).toString("ascii"), "WAVE");
+    assert.equal(wav.byteLength, 44 + pcm.byteLength);
   });
 
   it("sintesisSuaraNadia memanggil Gemini Native TTS dengan voiceName Kore dan mengembalikan audio/mpeg", async () => {

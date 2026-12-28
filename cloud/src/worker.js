@@ -3420,7 +3420,7 @@ function cekPin(request, env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     // Handle CORS preflight untuk frontend Next.js
@@ -3740,21 +3740,46 @@ export default {
           if (!teks) {
             return jsonRes({ error: "Teks suara tidak boleh kosong." }, 400);
           }
-          const dataDB = await bacaData(env);
+          const format = body.format === "wav" ? "wav" : "mp3";
+          const voiceReq = String(body.voice || "").trim();
+
+          // Cek Cloudflare Edge Cache agar kalimat sapaan/umum kembali dalam ~20ms!
+          const cacheStore = typeof caches !== "undefined" ? caches.default : null;
+          let cacheKeyReq = null;
+          if (cacheStore) {
+            const rawKey = `${format}|${voiceReq || "default"}|${teks}`;
+            const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rawKey));
+            const hex = [...new Uint8Array(digest)]
+              .map((b) => b.toString(16).padStart(2, "0"))
+              .join("");
+            cacheKeyReq = new Request(`https://tts-cache.nadia.local/v1/${hex}`, { method: "GET" });
+            const hit = await cacheStore.match(cacheKeyReq);
+            if (hit) return hit;
+          }
+
+          // Hindari query D1 bacaData pada jalur cepat web bila voice default dipakai
           const hasilSuara = await sintesisSuaraNadia(env, teks, {
-            voiceName: body.voice || dataDB.pengaturan_suara?.voiceName,
+            voiceName: voiceReq || undefined,
+            format,
+            timeoutMs: body.fast ? 3400 : 4500,
           });
-          return new Response(hasilSuara.audioBytes, {
+          const resp = new Response(hasilSuara.audioBytes, {
             status: 200,
             headers: {
               "Content-Type": hasilSuara.mimeType,
-              "Cache-Control": "no-store",
+              "Cache-Control": "public, max-age=604800",
               "X-Voice-Provider": hasilSuara.provider,
               "X-Voice-Model": hasilSuara.model,
               "X-Voice-Name": hasilSuara.voiceName,
               ...CORS_HEADERS,
             },
           });
+          if (cacheStore && cacheKeyReq) {
+            const simpanCache = cacheStore.put(cacheKeyReq, resp.clone());
+            if (ctx?.waitUntil) ctx.waitUntil(simpanCache);
+            else await simpanCache;
+          }
+          return resp;
         }
 
         return jsonRes({ error: "Endpoint tidak ditemukan" }, 404);

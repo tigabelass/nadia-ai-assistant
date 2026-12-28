@@ -35,6 +35,62 @@ const SAPA_LINES = [
   "Hii bestie! Mau beresin tugas dulu atau cek saldo harian kita?",
 ];
 
+const XP_CHEER_LINE = "Slay banget Aldo! XP kamu nambah lagi nih, semangat terus ya!";
+
+// Pecah balasan panjang menjadi kalimat pertama yang pendek (biar mulai ngomong <0.7 detik!)
+// diikuti kalimat selanjutnya yang di-prefetch paralel di belakang layar.
+function pecahKalimatStreaming(rawText) {
+  const bersih = String(rawText || "")
+    .split(/\n+⚡\s*Aksi\b/i)[0]
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 340);
+  if (!bersih) return [];
+  if (bersih.length <= 80) return [bersih];
+
+  const kalimat = bersih
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => /[a-zA-Z0-9]/.test(s));
+
+  if (kalimat.length === 0) return [bersih];
+
+  const chunks = [];
+  // Pastikan chunk pertama pendek (<= 85 karakter) agar Time-To-First-Audio super cepat
+  const first = kalimat[0];
+  if (first.length <= 85) {
+    chunks.push(first);
+  } else {
+    const komaIdx = first.indexOf(", ");
+    if (komaIdx >= 15 && komaIdx <= 80) {
+      chunks.push(first.slice(0, komaIdx + 1).trim());
+      kalimat[0] = first.slice(komaIdx + 2).trim();
+      kalimat.unshift(""); // placeholder untuk slice(1)
+    } else {
+      const cut = first.lastIndexOf(" ", 78);
+      chunks.push(first.slice(0, cut > 20 ? cut : 78).trim());
+      kalimat[0] = first.slice(cut > 20 ? cut + 1 : 78).trim();
+      kalimat.unshift("");
+    }
+  }
+
+  let buf = "";
+  for (const s of kalimat.slice(1)) {
+    if (!s) continue;
+    if (!buf) {
+      buf = s;
+    } else if ((buf + " " + s).length <= 165) {
+      buf += " " + s;
+    } else {
+      chunks.push(buf);
+      buf = s;
+    }
+  }
+  if (buf) chunks.push(buf);
+  return chunks.slice(0, 3);
+}
+
 export default function NadiaVtuberStage({
   apiBase = "",
   adminPin = "",
@@ -47,7 +103,9 @@ export default function NadiaVtuberStage({
   const iframeRef = useRef(null);
   const sapaIdxRef = useRef(0);
   const ttsCacheRef = useRef(new Map());
+  const ttsRunIdRef = useRef(0);
   const ttsAbortRef = useRef(null);
+  const prewarmedRef = useRef(false);
 
   const [ready, setReady] = useState(false);
   const [framing, setFraming] = useState("full");
@@ -82,6 +140,62 @@ export default function NadiaVtuberStage({
     return undefined;
   }
 
+  async function ambilBufferTts(potongan, signal) {
+    const cached = ttsCacheRef.current.get(potongan);
+    if (cached) return cached;
+
+    const res = await fetch(`${apiBase}/api/tts`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Admin-Pin": adminPinRef.current,
+      },
+      body: JSON.stringify({ teks: potongan, format: "wav", fast: true }),
+      signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const buf = await res.arrayBuffer();
+    if (ttsCacheRef.current.size >= 30) {
+      const oldest = ttsCacheRef.current.keys().next().value;
+      ttsCacheRef.current.delete(oldest);
+    }
+    ttsCacheRef.current.set(potongan, buf);
+    return buf;
+  }
+
+  // Pre-warm suara sapaan di latar belakang begitu PIN terbuka agar klik Sapa pertama 0ms instan!
+  useEffect(() => {
+    if (!ready || !adminPin || !voiceOn || prewarmedRef.current) return;
+    prewarmedRef.current = true;
+    const ctrl = new AbortController();
+    const timers = [];
+    const lines = [...SAPA_LINES, XP_CHEER_LINE];
+    lines.forEach((line, idx) => {
+      const chunks = pecahKalimatStreaming(line);
+      const t = setTimeout(() => {
+        chunks.forEach((ch) => {
+          ambilBufferTts(ch, ctrl.signal).catch(() => {});
+        });
+      }, idx * 900);
+      timers.push(t);
+    });
+    return () => {
+      ctrl.abort();
+      timers.forEach(clearTimeout);
+    };
+  }, [ready, adminPin, voiceOn]);
+
+  function putarSatuChunk(audioBuf) {
+    return new Promise((resolve, reject) => {
+      const p = callCtrl((c) => c.playAudio(audioBuf, () => resolve()));
+      if (!p) {
+        resolve();
+        return;
+      }
+      Promise.resolve(p).catch(reject);
+    });
+  }
+
   async function ucapkanDenganSuara(teks) {
     const kalimat = String(teks || "").trim();
     if (!kalimat) return;
@@ -91,43 +205,35 @@ export default function NadiaVtuberStage({
       return;
     }
 
-    if (ttsAbortRef.current) {
-      ttsAbortRef.current.abort();
-    }
+    const runId = ++ttsRunIdRef.current;
+    if (ttsAbortRef.current) ttsAbortRef.current.abort();
     const abortCtrl = new AbortController();
     ttsAbortRef.current = abortCtrl;
+    callCtrl((c) => c.stopAudio());
+
+    const chunks = pecahKalimatStreaming(kalimat);
+    if (!chunks.length) return;
+
+    const firstCached = ttsCacheRef.current.has(chunks[0]);
+    if (!firstCached) setLoadingVoice(true);
+
+    // Tembak SEMUA potongan kalimat secara paralel sehingga kalimat ke-2 siap saat kalimat ke-1 sedang diucapkan!
+    const chunkPromises = chunks.map((ch) => ambilBufferTts(ch, abortCtrl.signal));
 
     try {
-      let audioBuf = ttsCacheRef.current.get(kalimat);
-      if (!audioBuf) {
-        setLoadingVoice(true);
-        const res = await fetch(`${apiBase}/api/tts`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Admin-Pin": adminPinRef.current,
-          },
-          body: JSON.stringify({ teks: kalimat }),
-          signal: abortCtrl.signal,
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        audioBuf = await res.arrayBuffer();
-        if (ttsCacheRef.current.size >= 15) {
-          const oldest = ttsCacheRef.current.keys().next().value;
-          ttsCacheRef.current.delete(oldest);
-        }
-        ttsCacheRef.current.set(kalimat, audioBuf);
+      for (let i = 0; i < chunkPromises.length; i++) {
+        const buf = await chunkPromises[i];
+        if (abortCtrl.signal.aborted || ttsRunIdRef.current !== runId) return;
+        setLoadingVoice(false);
+        setSpeaking(true);
+        await putarSatuChunk(buf);
+        if (abortCtrl.signal.aborted || ttsRunIdRef.current !== runId) return;
       }
-      if (abortCtrl.signal.aborted) return;
-      setLoadingVoice(false);
-      setSpeaking(true);
-      await callCtrl((c) =>
-        c.playAudio(audioBuf, () => {
-          setSpeaking(false);
-        })
-      );
+      if (ttsRunIdRef.current === runId) {
+        setSpeaking(false);
+      }
     } catch (err) {
-      if (err?.name === "AbortError") return;
+      if (err?.name === "AbortError" || ttsRunIdRef.current !== runId) return;
       setLoadingVoice(false);
       setSpeaking(false);
       callCtrl((c) => c.speak(kalimat));
@@ -265,6 +371,7 @@ export default function NadiaVtuberStage({
       localStorage.setItem("nadiaVoiceOut", next ? "1" : "0");
     } catch {}
     if (!next) {
+      ttsRunIdRef.current += 1;
       if (ttsAbortRef.current) ttsAbortRef.current.abort();
       callCtrl((c) => c.stopAudio());
       setSpeaking(false);
