@@ -337,7 +337,7 @@ export async function sintesisSuaraNadia(env, rawText, opsi = {}, fetchFn = glob
   const requestedVoice = String(opsi.voiceName || env?.NADIA_VOICE_NAME || VOICE_DEFAULT_NADIA).trim();
   const voiceName = DAFTAR_VOICE_NADIA[requestedVoice] ? requestedVoice : VOICE_DEFAULT_NADIA;
   const outputFormat = opsi.format === "wav" ? "wav" : "mp3";
-  const timeoutMs = Number(opsi.timeoutMs) > 0 ? Number(opsi.timeoutMs) : 4500;
+  const timeoutMs = Number(opsi.timeoutMs) > 0 ? Number(opsi.timeoutMs) : 9000;
   const apiKey = bersihkanGeminiKey(env?.GEMINI_API_KEY);
   let lastError = null;
 
@@ -347,6 +347,10 @@ export async function sintesisSuaraNadia(env, rawText, opsi = {}, fetchFn = glob
     const models = modelGeminiTtsTercepat
       ? [...new Set([modelGeminiTtsTercepat, ...baseOrder])]
       : [...new Set(baseOrder)];
+
+    // Gunakan direktif resmi bahasa Inggris "Say the following:" dari dokumentasi Google GenAI TTS
+    // agar model TTS TIDAK menjawab kalimat tanya seperti chatbot dan TIDAK ikut membaca instruksi bahasa Indonesia!
+    const transcriptVerbatim = `Say the following: ${teksBersih}`;
 
     for (const model of models) {
       const abortCtrl = new AbortController();
@@ -360,9 +364,7 @@ export async function sintesisSuaraNadia(env, rawText, opsi = {}, fetchFn = glob
           },
           signal: abortCtrl.signal,
           body: JSON.stringify({
-            // PENTING: Model Gemini 3.8 TTS membaca field text secara verbatim (harfiah)!
-            // Jangan taruh kalimat instruksi di dalam text agar tidak ikut dibaca keras-keras.
-            contents: [{ parts: [{ text: teksBersih }] }],
+            contents: [{ parts: [{ text: transcriptVerbatim }] }],
             generationConfig: {
               responseModalities: ["AUDIO"],
               speechConfig: {

@@ -3742,8 +3742,10 @@ export default {
           }
           const format = body.format === "wav" ? "wav" : "mp3";
           const voiceReq = String(body.voice || "").trim();
+          // Di Web VTuber (strictVoice=true), JANGAN fallback ke suara robot Google Translate
+          // agar warna suara Aoede 100% konsisten dan tidak pernah belang!
+          const allowFallback = body.strictVoice ? false : true;
 
-          // Cek Cloudflare Edge Cache agar kalimat sapaan/umum kembali dalam ~20ms!
           const cacheStore = typeof caches !== "undefined" ? caches.default : null;
           let cacheKeyReq = null;
           if (cacheStore) {
@@ -3752,16 +3754,16 @@ export default {
             const hex = [...new Uint8Array(digest)]
               .map((b) => b.toString(16).padStart(2, "0"))
               .join("");
-            cacheKeyReq = new Request(`https://tts-cache.nadia.local/v2/${hex}`, { method: "GET" });
+            cacheKeyReq = new Request(`https://tts-cache.nadia.local/v4/${hex}`, { method: "GET" });
             const hit = await cacheStore.match(cacheKeyReq);
             if (hit) return hit;
           }
 
-          // Hindari query D1 bacaData pada jalur cepat web bila voice default dipakai
           const hasilSuara = await sintesisSuaraNadia(env, teks, {
             voiceName: voiceReq || undefined,
             format,
-            timeoutMs: body.fast ? 3400 : 4500,
+            allowFallback,
+            timeoutMs: 9500,
           });
           const baseHeaders = {
             "Content-Type": hasilSuara.mimeType,
@@ -3770,7 +3772,8 @@ export default {
             "X-Voice-Name": hasilSuara.voiceName,
             ...CORS_HEADERS,
           };
-          if (cacheStore && cacheKeyReq) {
+          // HANYA simpan di Edge Cache jika benar-benar dari gemini-tts (jangan pernah cache suara fallback!)
+          if (cacheStore && cacheKeyReq && hasilSuara.provider === "gemini-tts") {
             const cacheResp = new Response(hasilSuara.audioBytes, {
               status: 200,
               headers: { ...baseHeaders, "Cache-Control": "public, max-age=604800" },

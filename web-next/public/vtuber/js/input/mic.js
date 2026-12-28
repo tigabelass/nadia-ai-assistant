@@ -81,17 +81,27 @@ export async function setupMic(env) {
     const r = ST.lip.read();
     applyVowels(r.w, r.vol, r.voiced);
   }
-  async function playVoiceAudio(arrayBuffer, onEnded) {
+  async function playVoiceAudio(arrayBuffer, onEnded, onStarted) {
     ST.talkDemo = -1;
     ST.talkOnce = false;
-    ST.ttsPlaying = true;
     try {
-      await ttsPlayer.playBuffer(arrayBuffer, () => {
+      const started = await ttsPlayer.playBuffer(
+        arrayBuffer,
+        () => {
+          ST.ttsPlaying = false;
+          restMouth();
+          if (onEnded) onEnded();
+        },
+        () => {
+          ST.ttsPlaying = true;
+          if (onStarted) onStarted();
+        }
+      );
+      if (!started) {
         ST.ttsPlaying = false;
         restMouth();
-        if (onEnded) onEnded();
-      });
-      return true;
+      }
+      return started;
     } catch (err) {
       ST.ttsPlaying = false;
       restMouth();

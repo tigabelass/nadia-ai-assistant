@@ -147,7 +147,7 @@ export async function startLipSync(settings = loadSettings()) {
 }
 
 export function createTtsLipSyncPlayer() {
-  let ac = null, an = null, reader = null, currentSrc = null, playing = false;
+  let ac = null, an = null, reader = null, currentSrc = null, playing = false, playSeq = 0;
   const ttsSettings = { gate: 0.008, gain: 1.35, scale: 1.22, centers: null };
 
   function ensureAudio() {
@@ -164,6 +164,7 @@ export function createTtsLipSyncPlayer() {
   }
 
   function stop() {
+    playSeq += 1;
     if (currentSrc) {
       try { currentSrc.onended = null; currentSrc.stop(); currentSrc.disconnect(); } catch {}
       currentSrc = null;
@@ -179,16 +180,19 @@ export function createTtsLipSyncPlayer() {
     return ctx.state === 'running';
   }
 
-  async function playBuffer(arrayBuffer, onEnded) {
+  async function playBuffer(arrayBuffer, onEnded, onStarted) {
     stop();
+    const mySeq = playSeq;
     const ctx = ensureAudio();
     if (ctx.state === 'suspended') {
       try { await ctx.resume(); } catch {}
     }
+    if (mySeq !== playSeq) return false;
     if (ctx.state !== 'running') {
       throw new Error('AUDIO_SUSPENDED');
     }
     const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    if (mySeq !== playSeq) return false;
     const src = ctx.createBufferSource();
     src.buffer = decoded;
     src.connect(an);
@@ -199,8 +203,9 @@ export function createTtsLipSyncPlayer() {
         currentSrc = null;
         playing = false;
       }
-      if (onEnded) onEnded();
+      if (mySeq === playSeq && onEnded) onEnded();
     };
+    if (onStarted) onStarted();
     src.start(0);
     return true;
   }

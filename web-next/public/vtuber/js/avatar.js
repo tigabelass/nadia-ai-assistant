@@ -533,7 +533,7 @@ window.__nadiaCtrl = {
   },
   nod: () => previewMotion(),
   speak: (text) => { if (typeof speakIndo === 'function') speakIndo(text); },
-  playAudio: (arrayBuffer, onEnded) => playVoiceAudio(arrayBuffer, onEnded),
+  playAudio: (arrayBuffer, onEnded, onStarted) => playVoiceAudio(arrayBuffer, onEnded, onStarted),
   unlockAudio: () => unlockVoiceAudio(),
   stopAudio: () => stopVoiceAudio(),
   setMic: async (on) => {
