@@ -18,6 +18,8 @@ export default function NadiaChat({
   onDataSync,
   onToast,
   formatRupiah,
+  onMoodChange,
+  onSpeak,
 }) {
   const [gaya, setGaya] = useState("santai");
   const [moodNadia, setMoodNadia] = useState("semangat");
@@ -37,6 +39,11 @@ export default function NadiaChat({
 
   const chatEndRef = useRef(null);
 
+  function updateMood(next) {
+    setMoodNadia(next);
+    onMoodChange?.(next);
+  }
+
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loadingTanya]);
@@ -54,7 +61,7 @@ export default function NadiaChat({
     if (!teks || loadingCatat) return;
 
     setLoadingCatat(true);
-    setMoodNadia("mikir");
+    updateMood("mikir");
     setStatusCatat("");
     try {
       const res = await fetch(`${apiBase}/api/catat`, {
@@ -67,23 +74,28 @@ export default function NadiaChat({
       try {
         data = JSON.parse(raw);
       } catch {
-        setMoodNadia("peduli");
+        updateMood("peduli");
         setStatusCatat("Server sedang sibuk (" + res.status + "). Coba lagi sebentar ya.");
         return;
       }
       if (!res.ok) {
-        setMoodNadia("peduli");
+        updateMood("peduli");
         setStatusCatat("Error: " + (data.error || "Gagal memproses."));
         return;
       }
       if (!data.valid) {
-        setMoodNadia("peduli");
+        updateMood("peduli");
         setStatusCatat(data.pesan);
         return;
       }
 
       onTransaksiDitambah(data);
-      setMoodNadia("senang");
+      updateMood("senang");
+      onSpeak?.({
+        mood: "senang",
+        nod: true,
+        text: `Sip Aldo, transaksi ${data.catatan || data.kategori} sebesar ${data.jumlah} rupiah udah aku catat rapi ya!`,
+      });
       if (data.tipe === "transfer") {
         setStatusCatat(
           `Pindah Kantong: ${data.dari} → ${data.ke} (${formatRupiah(data.jumlah)}) - ${data.catatan}`
@@ -115,7 +127,7 @@ export default function NadiaChat({
     setMessages((prev) => [...prev, { role: "user", text: labelTampil }]);
     if (typeof teksCustom !== "string") setInputTanya("");
     setLoadingTanya(true);
-    setMoodNadia("mikir");
+    updateMood("mikir");
 
     try {
       const res = await fetch(`${apiBase}/api/tanya`, {
@@ -128,7 +140,7 @@ export default function NadiaChat({
       try {
         data = JSON.parse(raw);
       } catch {
-        setMoodNadia("peduli");
+        updateMood("peduli");
         setMessages((prev) => [
           ...prev,
           { role: "nadia", mood: "peduli", text: "Eh maaf, server lagi agak sibuk (" + res.status + "). Coba kirim ulang ya!" },
@@ -136,7 +148,7 @@ export default function NadiaChat({
         return;
       }
       if (!res.ok) {
-        setMoodNadia("peduli");
+        updateMood("peduli");
         setMessages((prev) => [
           ...prev,
           { role: "nadia", mood: "peduli", text: "Maaf, ada kendala: " + (data.error || "Gagal memproses.") },
@@ -148,7 +160,12 @@ export default function NadiaChat({
         : "semangat";
       const logAksi = Array.isArray(data.logAksi) ? data.logAksi : [];
       const uiCards = Array.isArray(data.uiCards) ? data.uiCards : [];
-      setMoodNadia(nextMood);
+      updateMood(nextMood);
+      onSpeak?.({
+        mood: nextMood,
+        nod: isRoast || logAksi.length > 0,
+        text: data.jawaban,
+      });
       setMessages((prev) => [
         ...prev,
         { role: "nadia", mood: nextMood, text: data.jawaban, logAksi, uiCards },
@@ -160,7 +177,7 @@ export default function NadiaChat({
         onToast(`Nadia menjalankan ${logAksi.length} aksi otomatis!`);
       }
     } catch (err) {
-      setMoodNadia("peduli");
+      updateMood("peduli");
       setMessages((prev) => [
         ...prev,
         { role: "nadia", mood: "peduli", text: "Gagal terhubung ke server Nadia: " + err.message },

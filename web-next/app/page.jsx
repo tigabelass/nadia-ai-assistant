@@ -36,6 +36,7 @@ import {
 import LockScreen from "../components/LockScreen";
 import DonutChart from "../components/DonutChart";
 import NadiaChat from "../components/NadiaChat";
+import NadiaVtuberStage from "../components/NadiaVtuberStage";
 import ConfettiBurst from "../components/ConfettiBurst";
 import FocusTimer from "../components/FocusTimer";
 import WatchTelemetry from "../components/WatchTelemetry";
@@ -154,6 +155,17 @@ export default function DashboardPage() {
   const [jamSekarang, setJamSekarang] = useState("");
   const [celebration, setCelebration] = useState(null);
   const celebrationTimer = useRef(null);
+  const [vtuberSpeech, setVtuberSpeech] = useState(null);
+  const [chatMoodOverride, setChatMoodOverride] = useState(null);
+  const chatMoodTimer = useRef(null);
+
+  function triggerChatMood(nextMood) {
+    setChatMoodOverride(nextMood);
+    if (chatMoodTimer.current) clearTimeout(chatMoodTimer.current);
+    if (nextMood && nextMood !== "mikir") {
+      chatMoodTimer.current = setTimeout(() => setChatMoodOverride(null), 12000);
+    }
+  }
   const [inputJurnal, setInputJurnal] = useState("");
   const [inputMemori, setInputMemori] = useState("");
   const [loadingQuest, setLoadingQuest] = useState(false);
@@ -208,6 +220,12 @@ export default function DashboardPage() {
 
   function rayakan(label = "+15 XP! 🔥") {
     setCelebration({ id: Date.now(), label });
+    setVtuberSpeech({
+      id: Date.now(),
+      mood: "senang",
+      nod: true,
+      text: "Slay banget Aldo! XP kamu nambah lagi nih, semangat terus ya!",
+    });
     if (celebrationTimer.current) clearTimeout(celebrationTimer.current);
     celebrationTimer.current = setTimeout(() => setCelebration(null), 1750);
   }
@@ -1032,37 +1050,52 @@ export default function DashboardPage() {
             }}
           />
 
-          {/* Header Hero RPG Dinamis + Quote Mingguan (Di HP hanya tampil di Home agar tab lain langsung fokus!) */}
+          {/* Header Hero RPG Dinamis + Live 2D VTuber Nadia + Quote Mingguan */}
           <section
             className={`${
-              tabAktif === "overview" ? "grid" : "hidden lg:grid"
+              tabAktif === "overview" || tabAktif === "nadia" ? "grid" : "hidden lg:grid"
             } gap-4 xl:grid-cols-12 items-stretch`}
           >
-            <div className="min-w-0 rpg-card rpg-surface xl:col-span-7 flex flex-col justify-between rounded-3xl border-2 border-white/85 bg-white/85 p-4 sm:p-6 shadow-pop backdrop-blur-md">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-forest-50 px-2.5 sm:px-3 py-1 text-[11px] sm:text-xs font-extrabold text-forest-800 border border-forest-200/80">
-                    {salam}, Aldo {jamSekarang ? `• ${jamSekarang}` : ""}
-                  </span>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100/90 px-2.5 sm:px-3 py-1 text-[11px] sm:text-xs font-extrabold text-amber-900 border border-amber-200">
-                    <Flame className="h-3.5 w-3.5 text-amber-500" />
-                    {streak?.hari || 0} hari streak
-                  </span>
-                </div>
+            {/* Panggung Live 2D WebGL2 Full-Body Nadia */}
+            <div className="min-w-0 xl:col-span-5 flex">
+              <div className="w-full">
+                <NadiaVtuberStage
+                  mood={chatMoodOverride || nadiaState.mood}
+                  level={levelSekarang}
+                  speechEvent={vtuberSpeech}
+                  onToast={showToast}
+                />
               </div>
+            </div>
 
-              <div className="mt-3.5 sm:mt-4 flex items-center gap-3.5 sm:gap-4">
-                <div className="relative shrink-0">
-                  <img
-                    src={`/nadia/${nadiaState.mood}.jpg`}
-                    alt={`Nadia ${nadiaState.mood}`}
-                    className="animate-float h-14 w-14 sm:h-20 sm:w-20 rounded-2xl object-cover border-2 border-emerald-300 shadow-pop"
-                  />
-                  <span className="absolute -bottom-1 -right-1 rounded-full bg-forest-950 px-2 py-0.5 text-[10px] font-extrabold text-amber-300 shadow-sm">
-                    Lv.{levelSekarang}
-                  </span>
+            {/* Kolom Status RPG + Quote Mingguan (Di HP disembunyikan saat di tab Chat Nadia agar fokus Live Avatar + Chat) */}
+            <div
+              className={`${
+                tabAktif === "nadia" ? "hidden lg:flex" : "flex"
+              } min-w-0 xl:col-span-7 flex-col justify-between gap-4`}
+            >
+              <div className="min-w-0 rpg-card rpg-surface flex-1 flex flex-col justify-between rounded-3xl border-2 border-white/85 bg-white/85 p-4 sm:p-6 shadow-pop backdrop-blur-md">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-forest-50 px-2.5 sm:px-3 py-1 text-[11px] sm:text-xs font-extrabold text-forest-800 border border-forest-200/80">
+                      {salam}, Aldo {jamSekarang ? `• ${jamSekarang}` : ""}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100/90 px-2.5 sm:px-3 py-1 text-[11px] sm:text-xs font-extrabold text-amber-900 border border-amber-200">
+                      <Flame className="h-3.5 w-3.5 text-amber-500" />
+                      {streak?.hari || 0} hari streak
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTabAktif("nadia")}
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800 border border-emerald-200/80 transition hover:bg-emerald-100"
+                  >
+                    <Sparkles className="h-3 w-3 text-emerald-600" />
+                    Ngobrol Live
+                  </button>
                 </div>
-                <div className="min-w-0 flex-1">
+
+                <div className="mt-3 sm:mt-3.5">
                   <h1 className="rpg-text-strong text-lg sm:text-2xl font-extrabold tracking-tight text-forest-950 leading-snug">
                     {nadiaState.judul}
                   </h1>
@@ -1070,76 +1103,76 @@ export default function DashboardPage() {
                     {nadiaState.sub}
                   </p>
                 </div>
-              </div>
 
-              {/* Animated RPG XP Level Bar */}
-              <div className="rpg-surface-soft mt-3.5 sm:mt-4 rounded-2xl bg-slate-100/80 p-3 border border-slate-200/60">
-                <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-extrabold">
-                  <span className="rpg-text-strong flex items-center gap-1.5 text-forest-900">
-                    <Trophy className="h-3.5 w-3.5 text-amber-500" />
-                    Lv.{levelSekarang} • {gelarLevel(levelSekarang)}
-                  </span>
-                  <span className="text-emerald-600 tabular-nums">
-                    {xpDalamLevel}/100 XP
-                  </span>
-                </div>
-                <div className="relative mt-2 h-2.5 w-full overflow-hidden rounded-full bg-slate-200/90">
-                  <div
-                    className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-emerald-500 via-teal-500 to-amber-400 transition-all duration-700"
-                    style={{ width: `${Math.max(4, xpDalamLevel)}%` }}
-                  >
-                    <div className="animate-shimmer absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
+                {/* Animated RPG XP Level Bar */}
+                <div className="rpg-surface-soft mt-3.5 sm:mt-4 rounded-2xl bg-slate-100/80 p-3 border border-slate-200/60">
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-extrabold">
+                    <span className="rpg-text-strong flex items-center gap-1.5 text-forest-900">
+                      <Trophy className="h-3.5 w-3.5 text-amber-500" />
+                      Lv.{levelSekarang} • {gelarLevel(levelSekarang)}
+                    </span>
+                    <span className="text-emerald-600 tabular-nums">
+                      {xpDalamLevel}/100 XP
+                    </span>
+                  </div>
+                  <div className="relative mt-2 h-2.5 w-full overflow-hidden rounded-full bg-slate-200/90">
+                    <div
+                      className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-emerald-500 via-teal-500 to-amber-400 transition-all duration-700"
+                      style={{ width: `${Math.max(4, xpDalamLevel)}%` }}
+                    >
+                      <div className="animate-shimmer absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
 
-            <div className="min-w-0 rpg-card rpg-surface xl:col-span-5 flex flex-col justify-between rounded-3xl border-2 border-amber-200/70 bg-gradient-to-br from-amber-50/90 via-white/90 to-emerald-50/80 p-4 sm:p-6 shadow-pop backdrop-blur-md">
-              <div>
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Quote className="h-5 w-5 text-forest-600/50" />
-                    {quote.kategori && (
-                      <span className="rounded-full bg-amber-100/80 px-2.5 py-0.5 text-[10px] font-bold text-amber-900 border border-amber-200/70">
-                        {quote.kategori}
-                      </span>
-                    )}
+              <div className="min-w-0 rpg-card rpg-surface flex flex-col justify-between rounded-3xl border-2 border-amber-200/70 bg-gradient-to-br from-amber-50/90 via-white/90 to-emerald-50/80 p-4 sm:p-5 shadow-pop backdrop-blur-md">
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Quote className="h-4 w-4 text-forest-600/50" />
+                      {quote.kategori && (
+                        <span className="rounded-full bg-amber-100/80 px-2.5 py-0.5 text-[10px] font-bold text-amber-900 border border-amber-200/70">
+                          {quote.kategori}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[10px] font-semibold text-slate-400">
+                      {quotesMingguan.edisi
+                        ? `Edisi ${quotesMingguan.edisi} • Auto mingguan`
+                        : "Auto-update mingguan"}
+                    </span>
                   </div>
-                  <span className="text-[10px] font-semibold text-slate-400">
-                    {quotesMingguan.edisi
-                      ? `Edisi ${quotesMingguan.edisi} • Auto mingguan`
-                      : "Auto-update mingguan"}
-                  </span>
+                  <p className="rpg-text-strong text-sm font-medium italic leading-relaxed text-forest-950">
+                    &ldquo;{quote.teks}&rdquo;
+                  </p>
                 </div>
-                <p className="rpg-text-strong text-sm font-medium italic leading-relaxed text-forest-950">
-                  &ldquo;{quote.teks}&rdquo;
-                </p>
-              </div>
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-                <span className="rpg-text-muted text-xs font-semibold text-slate-500">— {quote.penulis}</span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setIndexQuote((i) => (i + 1) % daftarQuoteAktif.length)}
-                    className="inline-flex items-center gap-1 rounded-full bg-white/90 px-3 py-1 text-[11px] font-semibold text-forest-900 border border-slate-200/80 shadow-sm transition hover:bg-forest-50"
-                  >
-                    <RefreshCw className="h-3 w-3" />
-                    Ganti
-                  </button>
-                  <button
-                    type="button"
-                    onClick={refreshQuotesAI}
-                    disabled={refreshingQuotes}
-                    title="Generate 7 quote baru dari AI Nadia sekarang"
-                    className="inline-flex items-center gap-1 rounded-full bg-forest-900 px-3 py-1 text-[11px] font-semibold text-white shadow-sm transition hover:bg-forest-800 disabled:opacity-60"
-                  >
-                    {refreshingQuotes ? (
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                    ) : (
-                      <Sparkles className="h-3 w-3 text-amber-300" />
-                    )}
-                    {refreshingQuotes ? "Racik..." : "Baru AI"}
-                  </button>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                  <span className="rpg-text-muted text-xs font-semibold text-slate-500">— {quote.penulis}</span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setIndexQuote((i) => (i + 1) % daftarQuoteAktif.length)}
+                      className="inline-flex items-center gap-1 rounded-full bg-white/90 px-3 py-1 text-[11px] font-semibold text-forest-900 border border-slate-200/80 shadow-sm transition hover:bg-forest-50"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      Ganti
+                    </button>
+                    <button
+                      type="button"
+                      onClick={refreshQuotesAI}
+                      disabled={refreshingQuotes}
+                      title="Generate 7 quote baru dari AI Nadia sekarang"
+                      className="inline-flex items-center gap-1 rounded-full bg-forest-900 px-3 py-1 text-[11px] font-semibold text-white shadow-sm transition hover:bg-forest-800 disabled:opacity-60"
+                    >
+                      {refreshingQuotes ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3 w-3 text-amber-300" />
+                      )}
+                      {refreshingQuotes ? "Racik..." : "Baru AI"}
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2055,6 +2088,8 @@ export default function DashboardPage() {
               }}
               onToast={showToast}
               formatRupiah={formatRupiah}
+              onMoodChange={triggerChatMood}
+              onSpeak={(ev) => setVtuberSpeech({ id: Date.now(), ...ev })}
             />
             </div>
           )}
