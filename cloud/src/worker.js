@@ -117,6 +117,13 @@ import {
   bayarDendaHukuman,
   kelolaPerintahHukuman,
 } from "./modules/punishment-system.js";
+import {
+  sintesisSuaraNadia,
+  normalisasiPengaturanSuara,
+  kelolaPengaturanSuara,
+  sisipkanTombolDengarSuara,
+  kirimVoiceTelegram,
+} from "./modules/voice-tts.js";
 
 const NAMA_ASISTEN = "Nadia";
 const NAMA_USER_DEFAULT = "Aldo";
@@ -448,6 +455,7 @@ async function bacaData(env) {
     eksperimen: normalisasiEksperimen(null),
     riset_antrean: [],
     hukuman: normalisasiHukuman(null),
+    pengaturan_suara: normalisasiPengaturanSuara(null),
     mode_hari_berat_tgl: "",
     ...normalisasiStateKeamanan({}),
     ...defaultExt,
@@ -484,6 +492,7 @@ async function bacaData(env) {
     eksperimen: normalisasiEksperimen(parsed.eksperimen),
     riset_antrean: normalisasiAntreanRiset(parsed.riset_antrean),
     hukuman: normalisasiHukuman(parsed.hukuman),
+    pengaturan_suara: normalisasiPengaturanSuara(parsed.pengaturan_suara),
     mode_hari_berat_tgl: String(parsed.mode_hari_berat_tgl || "").slice(0, 20),
     ...normalisasiStateKeamanan(parsed),
     ...ext,
@@ -516,6 +525,9 @@ async function simpanData(env, dataBaru) {
         : lama.riset_antrean,
     hukuman:
       dataBaru.hukuman !== undefined ? normalisasiHukuman(dataBaru.hukuman) : lama.hukuman,
+    pengaturan_suara: normalisasiPengaturanSuara(
+      dataBaru.pengaturan_suara ?? lama.pengaturan_suara
+    ),
     mode_hari_berat_tgl:
       dataBaru.mode_hari_berat_tgl !== undefined
         ? String(dataBaru.mode_hari_berat_tgl || "").slice(0, 20)
@@ -1908,7 +1920,7 @@ async function kirimPengingatJatuhTempo(env, data, nowWIB) {
   return terkirim;
 }
 
-async function tanganiPesanTelegram(env, chatId, teks, fromId = chatId) {
+async function tanganiPesanTelegram(env, chatId, teks, fromId = chatId, opsi = {}) {
   if (!adalahPemilikTelegram(env, chatId, fromId)) {
     await kirimPesanTelegram(env.TELEGRAM_BOT_TOKEN, chatId, "Maaf, bot ini bersifat pribadi.");
     return;
@@ -1950,6 +1962,7 @@ async function tanganiPesanTelegram(env, chatId, teks, fromId = chatId) {
         "- /riset [pagi] <topik> — tugas riset latar belakang (dikirim segera atau di check-in 07:00)\n" +
         "- /hukuman [tambah|denda|tes] — sistem hukuman zero-day (Misi Penebusan + Denda Mager ke Darurat)\n" +
         "- /privasi & /errorlog — kontrol fitur privasi, hapus data aman, & log error\n" +
+        "- /suara [on|off|voice|kalimat] — suara Voice Note Nadia (Gemini Native TTS)\n" +
         "- /otak — cek status otak AI Nadia (Gemini / Cloudflare fallback)\n" +
         "- /belajar [topik] — belajar coding santai + kuis berhadiah +20 XP\n" +
         "- /quest & /skills — Misi RPG & Skill Tree kamu\n" +
@@ -2372,6 +2385,33 @@ async function tanganiPesanTelegram(env, chatId, teks, fromId = chatId) {
         `- Riwayat obrolan aktif: 20 pesan terakhir + Digest 14 hari` +
         (modelKustom ? `\n- Override model: ${modelKustom}` : "")
     );
+    return;
+  }
+
+  if (cmd === "/suara") {
+    const data = await bacaData(env);
+    const res = kelolaPengaturanSuara(data, arg);
+    if (res.ubahPengaturan) {
+      await simpanData(env, { pengaturan_suara: data.pengaturan_suara });
+    }
+    if (res.pesan) {
+      await kirimPesanTelegram(env.TELEGRAM_BOT_TOKEN, chatId, res.pesan, res.tombol);
+    }
+    if (res.ucapkanTeks) {
+      try {
+        const audio = await sintesisSuaraNadia(env, res.ucapkanTeks, {
+          voiceName: data.pengaturan_suara?.voiceName,
+        });
+        await kirimVoiceTelegram(env.TELEGRAM_BOT_TOKEN, chatId, audio.audioBytes);
+      } catch (err) {
+        await catatLogError(env, "telegram_tts", err);
+        await kirimPesanTelegram(
+          env.TELEGRAM_BOT_TOKEN,
+          chatId,
+          "Maaf do, pita suara Nadia lagi agak serak bentar (limit/sibuk). Coba sebentar lagi ya!"
+        );
+      }
+    }
     return;
   }
 
@@ -2931,14 +2971,29 @@ async function tanganiPesanTelegram(env, chatId, teks, fromId = chatId) {
       bagianPesan.push(`⚡ Aksi ${NAMA_ASISTEN}:\n${logAksi.join("\n")}`);
     }
 
-    const tombolBalas = pendingKonfirmasi
+    const kirimSuaraOtomatis = Boolean(opsi.balasSuara || data.pengaturan_suara?.autoTelegram);
+    let tombolBalas = pendingKonfirmasi
       ? buatTombolKonfirmasi(pendingKonfirmasi.id)
       : aksiTerakhir
         ? buatTombolUndo(aksiTerakhir)
         : null;
+    if (!kirimSuaraOtomatis && !pendingKonfirmasi) {
+      tombolBalas = sisipkanTombolDengarSuara(tombolBalas);
+    }
 
     await kirimStikerTelegram(env, chatId, mood);
     await kirimPesanTelegram(env.TELEGRAM_BOT_TOKEN, chatId, bagianPesan.join("\n\n"), tombolBalas);
+
+    if (kirimSuaraOtomatis) {
+      try {
+        const audio = await sintesisSuaraNadia(env, jawaban, {
+          voiceName: data.pengaturan_suara?.voiceName,
+        });
+        await kirimVoiceTelegram(env.TELEGRAM_BOT_TOKEN, chatId, audio.audioBytes);
+      } catch (ttsErr) {
+        await catatLogError(env, "telegram_auto_tts", ttsErr);
+      }
+    }
   } catch (err) {
     await catatLogError(env, "telegram_chat", err);
     await kirimPesanTelegram(
@@ -3154,6 +3209,46 @@ async function tanganiCallbackTelegram(env, cb) {
     const data = await bacaData(env);
     const res = evaluasiEksperimenMingguan(data, waktuWIB(), false);
     await kirimPesanTelegram(env.TELEGRAM_BOT_TOKEN, chatId, res.ok ? res.ringkasan : res.pesan);
+  } else if (dataCb === "suara:on" || dataCb === "suara:off") {
+    const mode = dataCb === "suara:on" ? "on" : "off";
+    await tanganiPesanTelegram(env, chatId, `/suara ${mode}`, cb?.from?.id);
+  } else if (dataCb === "suara:tes") {
+    const data = await bacaData(env);
+    try {
+      const audio = await sintesisSuaraNadia(
+        env,
+        "Halo Aldo! Ini suara asli Nadia nih. Siap nemenin kamu ngatur tugas sama jaga kantong setiap hari!",
+        { voiceName: data.pengaturan_suara?.voiceName }
+      );
+      await kirimVoiceTelegram(env.TELEGRAM_BOT_TOKEN, chatId, audio.audioBytes);
+    } catch (err) {
+      await catatLogError(env, "telegram_cb_tts", err);
+      await kirimPesanTelegram(
+        env.TELEGRAM_BOT_TOKEN,
+        chatId,
+        "Maaf do, suara Nadia lagi sibuk sebentar. Coba tes lagi bentar ya!"
+      );
+    }
+  } else if (dataCb === "suara:terakhir") {
+    const data = await bacaData(env);
+    const riwayat = Array.isArray(data.riwayat_chat) ? data.riwayat_chat : [];
+    const terakhirNadia = [...riwayat].reverse().find((m) => m?.role === "assistant" && m?.content);
+    const teksBaca =
+      terakhirNadia?.content ||
+      "Halo Aldo! Aku Nadia, siap bantuin tugas sama keuangan kamu hari ini!";
+    try {
+      const audio = await sintesisSuaraNadia(env, teksBaca, {
+        voiceName: data.pengaturan_suara?.voiceName,
+      });
+      await kirimVoiceTelegram(env.TELEGRAM_BOT_TOKEN, chatId, audio.audioBytes);
+    } catch (err) {
+      await catatLogError(env, "telegram_last_tts", err);
+      await kirimPesanTelegram(
+        env.TELEGRAM_BOT_TOKEN,
+        chatId,
+        "Maaf do, suara Nadia lagi limit/sibuk sebentar. Coba lagi bentar ya!"
+      );
+    }
   } else if (dataCb.startsWith("undo:")) {
     const undoId = dataCb.slice("undo:".length);
     const data = await bacaData(env);
@@ -3441,7 +3536,7 @@ export default {
                   chatId,
                   `🎙️ ${NAMA_ASISTEN} dengar: "${hasilSuara}"`
                 );
-                await tanganiPesanTelegram(env, chatId, hasilSuara);
+                await tanganiPesanTelegram(env, chatId, hasilSuara, fromId, { balasSuara: true });
               }
             } catch (err) {
               await kirimPesanTelegram(
@@ -3637,6 +3732,29 @@ export default {
           const body = await request.json();
           const hasil = await prosesCatatAI(env, String(body.teks || "").trim().slice(0, 500));
           return jsonRes(hasil);
+        }
+
+        if (url.pathname === "/api/tts" && request.method === "POST") {
+          const body = await request.json();
+          const teks = String(body.teks || "").trim().slice(0, 800);
+          if (!teks) {
+            return jsonRes({ error: "Teks suara tidak boleh kosong." }, 400);
+          }
+          const dataDB = await bacaData(env);
+          const hasilSuara = await sintesisSuaraNadia(env, teks, {
+            voiceName: body.voice || dataDB.pengaturan_suara?.voiceName,
+          });
+          return new Response(hasilSuara.audioBytes, {
+            status: 200,
+            headers: {
+              "Content-Type": hasilSuara.mimeType,
+              "Cache-Control": "no-store",
+              "X-Voice-Provider": hasilSuara.provider,
+              "X-Voice-Model": hasilSuara.model,
+              "X-Voice-Name": hasilSuara.voiceName,
+              ...CORS_HEADERS,
+            },
+          });
         }
 
         return jsonRes({ error: "Endpoint tidak ditemukan" }, 404);
