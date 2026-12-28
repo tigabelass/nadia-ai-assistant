@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nadia Live 2D VTuber</title>
+<style>
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent !important;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #view {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  #ui, #campv, #showui, #cam {
+    display: none !important;
+    pointer-events: none !important;
+  }
+</style>
+</head>
+<body class="bg-transparent noui pure">
+<canvas id="view" aria-label="Nadia Live 2D VTuber Canvas"></canvas>
+<video id="cam" playsinline muted></video>
+<div id="campv"><canvas width="400" height="300"></canvas><button class="cpvx">✕</button></div>
+<div id="ui" hidden>
+  <div class="uihead">
+    <span class="brand">Keshin2D<small id="modelname"></small></span>
+    <select id="modelsel" hidden></select>
+    <button id="hide" class="ghost">✕</button>
+  </div>
+  <div class="seg" id="modes">
+    <button data-mode="mouse">mouse</button>
+    <button data-mode="camera">camera</button>
+    <button data-mode="demo">demo</button>
+  </div>
+  <div id="camopts">
+    <div class="row" id="trks">
+      <input type="checkbox" data-trk="face">
+      <input type="checkbox" data-trk="body">
+      <input type="checkbox" data-trk="hand">
+    </div>
+    <div class="row" id="bodycalrow"><button id="bodycal"></button></div>
+    <input type="checkbox" id="mirror" checked>
+    <input type="checkbox" id="campvon" checked>
+  </div>
+  <div id="status"></div>
+  <input type="checkbox" id="mic">
+  <div id="micmeter"><i></i></div><span id="micvowel"></span>
+  <div id="demos"></div>
+  <div id="exprs"><div class="row favs"></div><div class="row more"></div></div>
+  <button id="exprtoggle"></button>
+  <div id="bgs">
+    <button class="sw" data-bg="transparent"></button>
+  </div>
+  <button id="viewreset"></button>
+  <div class="sec main" data-sec="prefs"><button class="sechead">prefs</button><div class="secbody" id="prefs">
+    <div class="blk" id="p_feel"></div>
+    <div class="blk" id="p_limits"></div>
+    <div class="blk" id="p_lip"></div>
+    <div class="blk" id="vowels"></div>
+    <div class="blk" id="p_reset"></div>
+  </div></div>
+  <div class="sec" data-sec="author"><button class="sechead">author</button><div class="secbody" id="author">
+    <input type="checkbox" id="hair" checked>
+    <div class="sec" data-sec="manual"><button class="sechead">manual</button><div class="secbody" id="sliders"></div></div>
+    <div class="sec" data-sec="tune"><button class="sechead">tune</button><div class="secbody" id="tune"></div></div>
+    <div id="sections"></div>
+  </div></div>
+  <button id="obsurl"></button>
+  <div id="obsmsg"></div>
+</div>
+<button id="showui">☰</button>
+<script type="module">
+  await import('./js/avatar.js?v=nadia-v1');
+  const view = document.getElementById('view');
+  if (view) {
+    view.addEventListener('click', () => {
+      if (window.__nadiaCtrl) window.__nadiaCtrl.nod();
+      try { window.parent.postMessage({ type: 'nadia-vtuber-tap' }, '*'); } catch {}
+    });
+  }
+</script>
+</body>
+</html>
