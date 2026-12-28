@@ -83,12 +83,12 @@ describe("voice-tts Nadia (Gemini Native TTS + MP3 + Telegram Voice Note)", () =
 
     assert.match(capturedUrl, /tts:generateContent/);
     assert.deepEqual(capturedBody.generationConfig.responseModalities, ["AUDIO"]);
-    // Pastikan memakai direktif resmi "Say the following:" agar Gemini TTS membaca verbatim & tidak menjawab pertanyaan!
+    // Pastikan teks dikirim 100% murni tanpa awalan instruksi bahasa Inggris maupun Indonesia!
     assert.equal(
       capturedBody.contents[0].parts[0].text,
-      "Say the following: Halo Aldo, udah siap gas hari ini?"
+      "Halo Aldo, udah siap gas hari ini?"
     );
-    assert.doesNotMatch(capturedBody.contents[0].parts[0].text, /Baca santai|cewek/i);
+    assert.doesNotMatch(capturedBody.contents[0].parts[0].text, /Say the following|Baca santai|cewek/i);
     assert.equal(
       capturedBody.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName,
       "Kore"

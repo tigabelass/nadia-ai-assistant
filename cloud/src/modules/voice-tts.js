@@ -348,10 +348,8 @@ export async function sintesisSuaraNadia(env, rawText, opsi = {}, fetchFn = glob
       ? [...new Set([modelGeminiTtsTercepat, ...baseOrder])]
       : [...new Set(baseOrder)];
 
-    // Gunakan direktif resmi bahasa Inggris "Say the following:" dari dokumentasi Google GenAI TTS
-    // agar model TTS TIDAK menjawab kalimat tanya seperti chatbot dan TIDAK ikut membaca instruksi bahasa Indonesia!
-    const transcriptVerbatim = `Say the following: ${teksBersih}`;
-
+    // gemini-3.8-flash-lite-tts membaca isi text 100% harfiah kata demi kata (verbatim),
+    // jadi kirim murni teksBersih tanpa awalan instruksi bahasa apa pun!
     for (const model of models) {
       const abortCtrl = new AbortController();
       const timer = setTimeout(() => abortCtrl.abort(), timeoutMs);
@@ -364,7 +362,7 @@ export async function sintesisSuaraNadia(env, rawText, opsi = {}, fetchFn = glob
           },
           signal: abortCtrl.signal,
           body: JSON.stringify({
-            contents: [{ parts: [{ text: transcriptVerbatim }] }],
+            contents: [{ parts: [{ text: teksBersih }] }],
             generationConfig: {
               responseModalities: ["AUDIO"],
               speechConfig: {

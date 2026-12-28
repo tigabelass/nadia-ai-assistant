@@ -209,7 +209,7 @@ export default function NadiaVtuberStage({
         voice: "Aoede",
         format: "wav",
         strictVoice: true,
-        v: 4,
+        v: 5,
       }),
       signal,
     });

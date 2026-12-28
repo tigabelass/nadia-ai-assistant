@@ -3788,7 +3788,7 @@ export default {
             const hex = [...new Uint8Array(digest)]
               .map((b) => b.toString(16).padStart(2, "0"))
               .join("");
-            cacheKeyReq = new Request(`https://tts-cache.nadia.local/v4/${hex}`, { method: "GET" });
+            cacheKeyReq = new Request(`https://tts-cache.nadia.local/v5/${hex}`, { method: "GET" });
             const hit = await cacheStore.match(cacheKeyReq);
             if (hit) return hit;
           }
