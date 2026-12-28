@@ -125,6 +125,74 @@ export function decodeBase64KeBytes(b64) {
   return out;
 }
 
+// Parse container RIFF/WAVE jika Gemini TTS (mis. gemini-3.8-flash-lite-tts) mengembalikan WAV lengkap
+// beserta metadata chunk (LIST/INFO) di ekor file — jika metadata ekor dianggap PCM mentah, akan bunyi kresek HT!
+export function ekstrakPcm16Bersih(rawBytes, rawMime = "") {
+  const isRiffWave =
+    rawBytes.byteLength >= 44 &&
+    rawBytes[0] === 0x52 && // R
+    rawBytes[1] === 0x49 && // I
+    rawBytes[2] === 0x46 && // F
+    rawBytes[3] === 0x46 && // F
+    rawBytes[8] === 0x57 && // W
+    rawBytes[9] === 0x41 && // A
+    rawBytes[10] === 0x56 && // V
+    rawBytes[11] === 0x45; // E
+
+  let pcmSlice = rawBytes;
+  let sampleRate = ekstrakSampleRateMime(rawMime);
+
+  if (isRiffWave) {
+    const view = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+    let offset = 12;
+    let foundData = null;
+    while (offset + 8 <= rawBytes.byteLength) {
+      const id = String.fromCharCode(
+        rawBytes[offset],
+        rawBytes[offset + 1],
+        rawBytes[offset + 2],
+        rawBytes[offset + 3]
+      );
+      const chunkSize = view.getUint32(offset + 4, true);
+      const dataStart = offset + 8;
+      if (id === "fmt " && chunkSize >= 16 && dataStart + 16 <= rawBytes.byteLength) {
+        const sr = view.getUint32(dataStart + 4, true);
+        if (sr >= 8000 && sr <= 96000) sampleRate = sr;
+      } else if (id === "data") {
+        const dataEnd = Math.min(rawBytes.byteLength, dataStart + chunkSize);
+        foundData = rawBytes.subarray(dataStart, dataEnd);
+        break; // Abaikan seluruh chunk metadata (LIST/INFO/JUNK) setelah data audio!
+      }
+      // RIFF chunk dipadding ke kelipatan 2 byte
+      offset = dataStart + chunkSize + (chunkSize % 2);
+    }
+    pcmSlice = foundData || rawBytes.subarray(44);
+  }
+
+  const evenLen = pcmSlice.byteLength - (pcmSlice.byteLength % 2);
+  if (evenLen <= 0) throw new Error("Data audio PCM kosong.");
+
+  // Salin & beri fade-in 8ms + fade-out lembut 28ms untuk menghilangkan bunyi klik/HT di ujung kalimat
+  const cleanPcm = new Uint8Array(evenLen);
+  cleanPcm.set(pcmSlice.subarray(0, evenLen));
+  const dv = new DataView(cleanPcm.buffer);
+  const totalSamples = evenLen / 2;
+  const fadeInSamples = Math.min(Math.floor(sampleRate * 0.008), Math.floor(totalSamples / 4));
+  const fadeOutSamples = Math.min(Math.floor(sampleRate * 0.028), Math.floor(totalSamples / 3));
+
+  for (let i = 0; i < fadeInSamples; i++) {
+    const gain = 0.5 * (1 - Math.cos((Math.PI * i) / fadeInSamples));
+    dv.setInt16(i * 2, Math.round(dv.getInt16(i * 2, true) * gain), true);
+  }
+  for (let i = 0; i < fadeOutSamples; i++) {
+    const idx = totalSamples - 1 - i;
+    const gain = 0.5 * (1 - Math.cos((Math.PI * i) / fadeOutSamples));
+    dv.setInt16(idx * 2, Math.round(dv.getInt16(idx * 2, true) * gain), true);
+  }
+
+  return { pcmBytes: cleanPcm, sampleRate };
+}
+
 export function pcm16KeWav(pcmBytes, sampleRate = 24000) {
   const dataLen = pcmBytes.byteLength - (pcmBytes.byteLength % 2);
   if (dataLen <= 0) throw new Error("Data PCM kosong.");
@@ -280,9 +348,6 @@ export async function sintesisSuaraNadia(env, rawText, opsi = {}, fetchFn = glob
       ? [...new Set([modelGeminiTtsTercepat, ...baseOrder])]
       : [...new Set(baseOrder)];
 
-    // Prompt ringkas agar Time-To-First-Audio Gemini TTS jauh lebih ngebut
-    const promptSuara = `Baca santai & kalem gaya cewek muda Indonesia: ${teksBersih}`;
-
     for (const model of models) {
       const abortCtrl = new AbortController();
       const timer = setTimeout(() => abortCtrl.abort(), timeoutMs);
@@ -295,7 +360,9 @@ export async function sintesisSuaraNadia(env, rawText, opsi = {}, fetchFn = glob
           },
           signal: abortCtrl.signal,
           body: JSON.stringify({
-            contents: [{ parts: [{ text: promptSuara }] }],
+            // PENTING: Model Gemini 3.8 TTS membaca field text secara verbatim (harfiah)!
+            // Jangan taruh kalimat instruksi di dalam text agar tidak ikut dibaca keras-keras.
+            contents: [{ parts: [{ text: teksBersih }] }],
             generationConfig: {
               responseModalities: ["AUDIO"],
               speechConfig: {
@@ -335,13 +402,13 @@ export async function sintesisSuaraNadia(env, rawText, opsi = {}, fetchFn = glob
           audioBytes = rawBytes;
           mimeType = "audio/mpeg";
         } else {
-          const sampleRate = ekstrakSampleRateMime(rawMime);
+          // Ekstrak khusus subchunk 'data' PCM murni (buang header & metadata RIFF di ekor penyebab suara kresek HT!)
+          const { pcmBytes, sampleRate } = ekstrakPcm16Bersih(rawBytes, rawMime);
           if (outputFormat === "wav") {
-            // 0ms CPU overhead untuk Web Audio API!
-            audioBytes = pcm16KeWav(rawBytes, sampleRate);
+            audioBytes = pcm16KeWav(pcmBytes, sampleRate);
             mimeType = "audio/wav";
           } else {
-            audioBytes = pcm16KeMp3(rawBytes, sampleRate, 64);
+            audioBytes = pcm16KeMp3(pcmBytes, sampleRate, 64);
             mimeType = "audio/mpeg";
           }
         }

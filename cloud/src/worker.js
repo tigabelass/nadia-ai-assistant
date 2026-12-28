@@ -3752,7 +3752,7 @@ export default {
             const hex = [...new Uint8Array(digest)]
               .map((b) => b.toString(16).padStart(2, "0"))
               .join("");
-            cacheKeyReq = new Request(`https://tts-cache.nadia.local/v1/${hex}`, { method: "GET" });
+            cacheKeyReq = new Request(`https://tts-cache.nadia.local/v2/${hex}`, { method: "GET" });
             const hit = await cacheStore.match(cacheKeyReq);
             if (hit) return hit;
           }
@@ -3763,23 +3763,26 @@ export default {
             format,
             timeoutMs: body.fast ? 3400 : 4500,
           });
-          const resp = new Response(hasilSuara.audioBytes, {
-            status: 200,
-            headers: {
-              "Content-Type": hasilSuara.mimeType,
-              "Cache-Control": "public, max-age=604800",
-              "X-Voice-Provider": hasilSuara.provider,
-              "X-Voice-Model": hasilSuara.model,
-              "X-Voice-Name": hasilSuara.voiceName,
-              ...CORS_HEADERS,
-            },
-          });
+          const baseHeaders = {
+            "Content-Type": hasilSuara.mimeType,
+            "X-Voice-Provider": hasilSuara.provider,
+            "X-Voice-Model": hasilSuara.model,
+            "X-Voice-Name": hasilSuara.voiceName,
+            ...CORS_HEADERS,
+          };
           if (cacheStore && cacheKeyReq) {
-            const simpanCache = cacheStore.put(cacheKeyReq, resp.clone());
+            const cacheResp = new Response(hasilSuara.audioBytes, {
+              status: 200,
+              headers: { ...baseHeaders, "Cache-Control": "public, max-age=604800" },
+            });
+            const simpanCache = cacheStore.put(cacheKeyReq, cacheResp);
             if (ctx?.waitUntil) ctx.waitUntil(simpanCache);
             else await simpanCache;
           }
-          return resp;
+          return new Response(hasilSuara.audioBytes, {
+            status: 200,
+            headers: { ...baseHeaders, "Cache-Control": "no-store" },
+          });
         }
 
         return jsonRes({ error: "Endpoint tidak ditemukan" }, 404);

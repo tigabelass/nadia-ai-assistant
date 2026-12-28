@@ -150,7 +150,7 @@ export default function NadiaVtuberStage({
         "Content-Type": "application/json",
         "X-Admin-Pin": adminPinRef.current,
       },
-      body: JSON.stringify({ teks: potongan, format: "wav", fast: true }),
+      body: JSON.stringify({ teks: potongan, format: "wav", fast: true, v: 2 }),
       signal,
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);

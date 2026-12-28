@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   siapkanTeksSuaraNadia,
+  ekstrakPcm16Bersih,
   pcm16KeMp3,
   pcm16KeWav,
   resetCacheModelTts,
@@ -82,6 +83,12 @@ describe("voice-tts Nadia (Gemini Native TTS + MP3 + Telegram Voice Note)", () =
 
     assert.match(capturedUrl, /tts:generateContent/);
     assert.deepEqual(capturedBody.generationConfig.responseModalities, ["AUDIO"]);
+    // Pastikan teks dikirim murni verbatim tanpa prefix instruksi yang bisa ikut terbaca keras!
+    assert.equal(
+      capturedBody.contents[0].parts[0].text,
+      "Halo Aldo, udah siap gas hari ini?"
+    );
+    assert.doesNotMatch(capturedBody.contents[0].parts[0].text, /Baca santai|cewek/i);
     assert.equal(
       capturedBody.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName,
       "Kore"
@@ -89,6 +96,30 @@ describe("voice-tts Nadia (Gemini Native TTS + MP3 + Telegram Voice Note)", () =
     assert.equal(res.provider, "gemini-tts");
     assert.equal(res.mimeType, "audio/mpeg");
     assert.ok(res.audioBytes.byteLength > 100);
+  });
+
+  it("ekstrakPcm16Bersih membuang header WAV & metadata ekor (LIST/INFO) penyebab suara kresek HT di akhir kalimat", () => {
+    const pcmMurni = new Uint8Array(400);
+    for (let i = 0; i < 200; i++) {
+      pcmMurni[i * 2] = 0x10;
+      pcmMurni[i * 2 + 1] = 0x05;
+    }
+    const wavUtuh = pcm16KeWav(pcmMurni, 24000);
+    // Tempelkan chunk metadata LIST/INFO palsu 120 byte di ekor WAV (persis perilaku Gemini 3.8 TTS)
+    const metadataEkor = Buffer.alloc(120, 0x7f);
+    metadataEkor.write("LIST", 0, "ascii");
+    metadataEkor.writeUInt32LE(112, 4);
+    const wavDenganEkor = new Uint8Array(wavUtuh.byteLength + metadataEkor.byteLength);
+    wavDenganEkor.set(wavUtuh, 0);
+    wavDenganEkor.set(metadataEkor, wavUtuh.byteLength);
+
+    const { pcmBytes, sampleRate } = ekstrakPcm16Bersih(wavDenganEkor, "audio/wav");
+    assert.equal(sampleRate, 24000);
+    assert.equal(
+      pcmBytes.byteLength,
+      pcmMurni.byteLength,
+      "Wajib hanya mengambil isi subchunk data (400 byte) dan membuang 44 byte header + 120 byte metadata ekor!"
+    );
   });
 
   it("sintesisSuaraNadia otomatis fallback jika seluruh model Gemini TTS kena limit 429", async () => {
