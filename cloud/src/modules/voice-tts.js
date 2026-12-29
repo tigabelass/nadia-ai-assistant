@@ -5,16 +5,41 @@ import { bersihkanGeminiKey, pilihEndpointGemini } from "./ai-brain.js";
 export const GEMINI_MODELS_TTS = [
   "gemini-3.8-flash-lite-tts",
   "gemini-3.8-flash-tts",
-  "gemini-2.5-flash-preview-tts",
   "gemini-3.1-flash-tts-preview",
+  "gemini-2.5-flash-preview-tts",
 ];
+
+// Model Gemini 3.x TTS membaca field text 100% harfiah (verbatim) tanpa awalan apa pun.
+// Khusus model lawas gemini-2.5-*-tts (berbasis LLM chat), wajib dibungkus delimiter resmi #### TRANSCRIPT
+// agar model TIDAK menjawab kalimat Nadia seperti chatbot dan TIDAK ikut membacakan instruksi!
+export function bangunPromptTtsUntukModel(model, teksBersih) {
+  const m = String(model || "").toLowerCase();
+  if (m.startsWith("gemini-2.5-")) {
+    return (
+      "Synthesize speech for the performance defined below. Do not read the instructions or headers aloud; " +
+      "only read the Indonesian text inside the transcript block verbatim word-for-word. Do not reply or add any words.\n\n" +
+      "[Delivery Style]: Natural, warm, relaxed young Indonesian woman.\n\n" +
+      "#### TRANSCRIPT\n" +
+      teksBersih
+    );
+  }
+  return teksBersih;
+}
+
+export function apakahModelTtsVerbatimMurni(model) {
+  const m = String(model || "").toLowerCase();
+  return !m.startsWith("gemini-2.5-");
+}
 
 // Simpan model Gemini TTS yang terbukti aktif & tercepat di memori isolate Worker
 // agar request berikutnya langsung tembak 1x tanpa antre coba model lain (hemat 1.5-3 detik!)
 let modelGeminiTtsTercepat = null;
+let tabelVoiceCacheSiap = false;
+const MAX_D1_VOICE_CACHE = 220;
 
 export function resetCacheModelTts() {
   modelGeminiTtsTercepat = null;
+  tabelVoiceCacheSiap = false;
 }
 
 export const DAFTAR_VOICE_NADIA = {
@@ -112,6 +137,19 @@ export function siapkanTeksSuaraNadia(rawText, maxChars = 340) {
   }
   const spasiTerakhir = potong.lastIndexOf(" ");
   return (spasiTerakhir > 40 ? potong.slice(0, spasiTerakhir) : potong).trim();
+}
+
+export function encodeBytesKeBase64(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+  if (typeof Buffer !== "undefined") {
+    return Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength).toString("base64");
+  }
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < u8.length; i += chunk) {
+    bin += String.fromCharCode(...u8.subarray(i, i + chunk));
+  }
+  return btoa(bin);
 }
 
 export function decodeBase64KeBytes(b64) {
@@ -338,93 +376,105 @@ export async function sintesisSuaraNadia(env, rawText, opsi = {}, fetchFn = glob
   const voiceName = DAFTAR_VOICE_NADIA[requestedVoice] ? requestedVoice : VOICE_DEFAULT_NADIA;
   const outputFormat = opsi.format === "wav" ? "wav" : "mp3";
   const timeoutMs = Number(opsi.timeoutMs) > 0 ? Number(opsi.timeoutMs) : 9000;
-  const apiKey = bersihkanGeminiKey(env?.GEMINI_API_KEY);
+  const daftarKey = [
+    ...new Set(
+      [bersihkanGeminiKey(env?.GEMINI_TTS_API_KEY), bersihkanGeminiKey(env?.GEMINI_API_KEY)].filter(Boolean)
+    ),
+  ];
   let lastError = null;
 
-  if (apiKey) {
+  if (daftarKey.length > 0) {
     const customModel = String(env?.GEMINI_TTS_MODEL || "").trim();
     const baseOrder = customModel ? [customModel, ...GEMINI_MODELS_TTS] : [...GEMINI_MODELS_TTS];
     const models = modelGeminiTtsTercepat
       ? [...new Set([modelGeminiTtsTercepat, ...baseOrder])]
       : [...new Set(baseOrder)];
 
-    // gemini-3.8-flash-lite-tts membaca isi text 100% harfiah kata demi kata (verbatim),
-    // jadi kirim murni teksBersih tanpa awalan instruksi bahasa apa pun!
-    for (const model of models) {
-      const abortCtrl = new AbortController();
-      const timer = setTimeout(() => abortCtrl.abort(), timeoutMs);
-      try {
-        const res = await fetchFn(pilihEndpointGemini(env, model), {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": apiKey,
-          },
-          signal: abortCtrl.signal,
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: teksBersih }] }],
-            generationConfig: {
-              responseModalities: ["AUDIO"],
-              speechConfig: {
-                voiceConfig: {
-                  prebuiltVoiceConfig: {
-                    voiceName,
+    for (const apiKey of daftarKey) {
+      for (const model of models) {
+        const promptTeks = bangunPromptTtsUntukModel(model, teksBersih);
+        const abortCtrl = new AbortController();
+        const timer = setTimeout(() => abortCtrl.abort(), timeoutMs);
+        try {
+          const res = await fetchFn(pilihEndpointGemini(env, model), {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": apiKey,
+            },
+            signal: abortCtrl.signal,
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: promptTeks }] }],
+              generationConfig: {
+                responseModalities: ["AUDIO"],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: {
+                      voiceName,
+                    },
                   },
                 },
               },
-            },
-          }),
-        });
-        clearTimeout(timer);
+            }),
+          });
+          clearTimeout(timer);
 
-        if (!res.ok) {
-          const errTxt = await res.text().catch(() => "");
-          if (modelGeminiTtsTercepat === model) modelGeminiTtsTercepat = null;
-          lastError = new Error(`Gemini TTS (${model}) HTTP ${res.status}: ${errTxt.slice(0, 140)}`);
-          continue;
-        }
-
-        const data = await res.json();
-        const parts = data?.candidates?.[0]?.content?.parts || [];
-        const audioPart = parts.find((p) => p?.inlineData?.data);
-        if (!audioPart) {
-          lastError = new Error(`Gemini TTS (${model}) tidak mengembalikan inlineData audio.`);
-          continue;
-        }
-
-        modelGeminiTtsTercepat = model;
-        const rawBytes = decodeBase64KeBytes(audioPart.inlineData.data);
-        const rawMime = String(audioPart.inlineData.mimeType || "audio/L16;codec=pcm;rate=24000").toLowerCase();
-
-        let audioBytes;
-        let mimeType;
-        if (rawMime.includes("mpeg") || rawMime.includes("mp3")) {
-          audioBytes = rawBytes;
-          mimeType = "audio/mpeg";
-        } else {
-          // Ekstrak khusus subchunk 'data' PCM murni (buang header & metadata RIFF di ekor penyebab suara kresek HT!)
-          const { pcmBytes, sampleRate } = ekstrakPcm16Bersih(rawBytes, rawMime);
-          if (outputFormat === "wav") {
-            audioBytes = pcm16KeWav(pcmBytes, sampleRate);
-            mimeType = "audio/wav";
-          } else {
-            audioBytes = pcm16KeMp3(pcmBytes, sampleRate, 64);
-            mimeType = "audio/mpeg";
+          if (!res.ok) {
+            const errTxt = await res.text().catch(() => "");
+            if (modelGeminiTtsTercepat === model) modelGeminiTtsTercepat = null;
+            lastError = new Error(`Gemini TTS (${model}) HTTP ${res.status}: ${errTxt.slice(0, 140)}`);
+            continue;
           }
-        }
 
-        return {
-          audioBytes,
-          mimeType,
-          provider: "gemini-tts",
-          model,
-          voiceName,
-          teksUcap: teksBersih,
-        };
-      } catch (err) {
-        clearTimeout(timer);
-        if (modelGeminiTtsTercepat === model) modelGeminiTtsTercepat = null;
-        lastError = err;
+          const data = await res.json();
+          const parts = data?.candidates?.[0]?.content?.parts || [];
+          const audioPart = parts.find((p) => p?.inlineData?.data);
+          if (!audioPart) {
+            lastError = new Error(`Gemini TTS (${model}) tidak mengembalikan inlineData audio.`);
+            continue;
+          }
+
+          modelGeminiTtsTercepat = model;
+          const rawBytes = decodeBase64KeBytes(audioPart.inlineData.data);
+          const rawMime = String(audioPart.inlineData.mimeType || "audio/L16;codec=pcm;rate=24000").toLowerCase();
+
+          let audioBytes;
+          let mimeType;
+          let pcmData = null;
+          let pcmRate = 24000;
+          if (rawMime.includes("mpeg") || rawMime.includes("mp3")) {
+            audioBytes = rawBytes;
+            mimeType = "audio/mpeg";
+          } else {
+            // Ekstrak khusus subchunk 'data' PCM murni (buang header & metadata RIFF di ekor penyebab suara kresek HT!)
+            const { pcmBytes, sampleRate } = ekstrakPcm16Bersih(rawBytes, rawMime);
+            pcmData = pcmBytes;
+            pcmRate = sampleRate;
+            if (outputFormat === "wav") {
+              audioBytes = pcm16KeWav(pcmBytes, sampleRate);
+              mimeType = "audio/wav";
+            } else {
+              audioBytes = pcm16KeMp3(pcmBytes, sampleRate, 64);
+              mimeType = "audio/mpeg";
+            }
+          }
+
+          return {
+            audioBytes,
+            pcmBytes: pcmData,
+            sampleRate: pcmRate,
+            mimeType,
+            provider: "gemini-tts",
+            model,
+            verbatimMurni: apakahModelTtsVerbatimMurni(model),
+            voiceName,
+            teksUcap: teksBersih,
+          };
+        } catch (err) {
+          clearTimeout(timer);
+          if (modelGeminiTtsTercepat === model) modelGeminiTtsTercepat = null;
+          lastError = err;
+        }
       }
     }
   }
@@ -440,6 +490,82 @@ export async function sintesisSuaraNadia(env, rawText, opsi = {}, fetchFn = glob
   }
 
   throw lastError || new Error("Gagal membuat suara Nadia.");
+}
+
+export async function hitungHashCacheSuara(voiceName, rawText, versi = "v6") {
+  const v = DAFTAR_VOICE_NADIA[voiceName] ? voiceName : VOICE_DEFAULT_NADIA;
+  const teksBersih = siapkanTeksSuaraNadia(rawText);
+  if (!teksBersih) return "";
+  const key = `${versi}|${v}|${teksBersih}`;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function pastikanTabelVoiceCache(env) {
+  if (!env?.DB || tabelVoiceCacheSiap) return;
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS voice_cache (" +
+      "hash TEXT PRIMARY KEY, " +
+      "mime TEXT NOT NULL, " +
+      "model TEXT NOT NULL, " +
+      "voice TEXT NOT NULL, " +
+      "audio_b64 TEXT NOT NULL, " +
+      "created_at INTEGER NOT NULL" +
+      ")"
+  ).run();
+  tabelVoiceCacheSiap = true;
+}
+
+export async function bacaCacheSuaraD1(env, cacheHash) {
+  if (!env?.DB || !cacheHash) return null;
+  try {
+    await pastikanTabelVoiceCache(env);
+    const row = await env.DB.prepare(
+      "SELECT mime, model, voice, audio_b64 FROM voice_cache WHERE hash = ?"
+    )
+      .bind(cacheHash)
+      .first();
+    if (!row?.audio_b64) return null;
+    return {
+      audioBytes: decodeBase64KeBytes(row.audio_b64),
+      mimeType: row.mime || "audio/mpeg",
+      provider: "gemini-tts",
+      model: row.model || "gemini-tts-d1",
+      voiceName: row.voice || VOICE_DEFAULT_NADIA,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function simpanCacheSuaraD1(env, cacheHash, hasilSuara) {
+  if (!env?.DB || !cacheHash || !hasilSuara) return false;
+  // Hanya simpan permanen ke D1 jika berasal dari model Gemini 3.x TTS verbatim murni
+  if (hasilSuara.provider !== "gemini-tts" || !hasilSuara.verbatimMurni) return false;
+  try {
+    let mp3Bytes = null;
+    if (hasilSuara.mimeType === "audio/mpeg") {
+      mp3Bytes = hasilSuara.audioBytes;
+    } else if (hasilSuara.pcmBytes && hasilSuara.pcmBytes.byteLength > 0) {
+      mp3Bytes = pcm16KeMp3(hasilSuara.pcmBytes, hasilSuara.sampleRate || 24000, 64);
+    }
+    if (!mp3Bytes || mp3Bytes.byteLength === 0 || mp3Bytes.byteLength > 450_000) return false;
+
+    await pastikanTabelVoiceCache(env);
+    const b64 = encodeBytesKeBase64(mp3Bytes);
+    await env.DB.prepare(
+      "INSERT OR REPLACE INTO voice_cache (hash, mime, model, voice, audio_b64, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+    )
+      .bind(cacheHash, "audio/mpeg", hasilSuara.model, hasilSuara.voiceName, b64, Date.now())
+      .run();
+
+    await env.DB.prepare(
+      `DELETE FROM voice_cache WHERE hash NOT IN (SELECT hash FROM voice_cache ORDER BY created_at DESC LIMIT ${MAX_D1_VOICE_CACHE})`
+    ).run();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function normalisasiPengaturanSuara(raw) {

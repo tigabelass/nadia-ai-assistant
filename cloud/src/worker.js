@@ -119,6 +119,9 @@ import {
 } from "./modules/punishment-system.js";
 import {
   sintesisSuaraNadia,
+  hitungHashCacheSuara,
+  bacaCacheSuaraD1,
+  simpanCacheSuaraD1,
   normalisasiPengaturanSuara,
   kelolaPengaturanSuara,
   sisipkanTombolDengarSuara,
@@ -3776,21 +3779,50 @@ export default {
           }
           const format = body.format === "wav" ? "wav" : "mp3";
           const voiceReq = String(body.voice || "").trim();
+          const effectiveVoice = voiceReq || env?.NADIA_VOICE_NAME || "Kore";
           // Di Web VTuber (strictVoice=true), JANGAN fallback ke suara robot Google Translate
           // agar warna suara Aoede 100% konsisten dan tidak pernah belang!
           const allowFallback = body.strictVoice ? false : true;
 
+          const cacheHash = await hitungHashCacheSuara(effectiveVoice, teks, "v6");
           const cacheStore = typeof caches !== "undefined" ? caches.default : null;
-          let cacheKeyReq = null;
-          if (cacheStore) {
-            const rawKey = `${format}|${voiceReq || "default"}|${teks}`;
-            const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rawKey));
-            const hex = [...new Uint8Array(digest)]
-              .map((b) => b.toString(16).padStart(2, "0"))
-              .join("");
-            cacheKeyReq = new Request(`https://tts-cache.nadia.local/v5/${hex}`, { method: "GET" });
+          const cacheKeyReq =
+            cacheStore && cacheHash
+              ? new Request(`https://tts-cache.nadia.local/v6/${cacheHash}`, { method: "GET" })
+              : null;
+
+          // 1. Cek Edge Cache (0ms)
+          if (cacheStore && cacheKeyReq) {
             const hit = await cacheStore.match(cacheKeyReq);
             if (hit) return hit;
+          }
+
+          // 2. Cek D1 Permanent Voice Cache (<30ms, lintas PoP & tahan deploy, 0 pemakaian kuota Gemini!)
+          if (cacheHash) {
+            const d1Hit = await bacaCacheSuaraD1(env, cacheHash);
+            if (d1Hit) {
+              const d1Headers = {
+                "Content-Type": d1Hit.mimeType,
+                "X-Voice-Provider": d1Hit.provider,
+                "X-Voice-Model": d1Hit.model,
+                "X-Voice-Name": d1Hit.voiceName,
+                "X-Voice-Cache": "d1-hit",
+                ...CORS_HEADERS,
+              };
+              if (cacheStore && cacheKeyReq) {
+                const edgeCopy = new Response(d1Hit.audioBytes, {
+                  status: 200,
+                  headers: { ...d1Headers, "Cache-Control": "public, max-age=604800" },
+                });
+                const putEdge = cacheStore.put(cacheKeyReq, edgeCopy);
+                if (ctx?.waitUntil) ctx.waitUntil(putEdge);
+                else await putEdge;
+              }
+              return new Response(d1Hit.audioBytes, {
+                status: 200,
+                headers: { ...d1Headers, "Cache-Control": "no-store" },
+              });
+            }
           }
 
           const hasilSuara = await sintesisSuaraNadia(env, teks, {
@@ -3804,17 +3836,27 @@ export default {
             "X-Voice-Provider": hasilSuara.provider,
             "X-Voice-Model": hasilSuara.model,
             "X-Voice-Name": hasilSuara.voiceName,
+            "X-Voice-Cache": "miss",
             ...CORS_HEADERS,
           };
-          // HANYA simpan di Edge Cache jika benar-benar dari gemini-tts (jangan pernah cache suara fallback!)
-          if (cacheStore && cacheKeyReq && hasilSuara.provider === "gemini-tts") {
-            const cacheResp = new Response(hasilSuara.audioBytes, {
-              status: 200,
-              headers: { ...baseHeaders, "Cache-Control": "public, max-age=604800" },
-            });
-            const simpanCache = cacheStore.put(cacheKeyReq, cacheResp);
-            if (ctx?.waitUntil) ctx.waitUntil(simpanCache);
-            else await simpanCache;
+          // HANYA simpan di Edge Cache & D1 Permanent Cache jika benar-benar dari Gemini 3.x TTS verbatim murni!
+          if (hasilSuara.provider === "gemini-tts" && hasilSuara.verbatimMurni) {
+            const bgTasks = [];
+            if (cacheStore && cacheKeyReq) {
+              const cacheResp = new Response(hasilSuara.audioBytes, {
+                status: 200,
+                headers: { ...baseHeaders, "Cache-Control": "public, max-age=604800" },
+              });
+              bgTasks.push(cacheStore.put(cacheKeyReq, cacheResp));
+            }
+            if (cacheHash) {
+              bgTasks.push(simpanCacheSuaraD1(env, cacheHash, hasilSuara));
+            }
+            if (bgTasks.length > 0) {
+              const gabung = Promise.allSettled(bgTasks);
+              if (ctx?.waitUntil) ctx.waitUntil(gabung);
+              else await gabung;
+            }
           }
           return new Response(hasilSuara.audioBytes, {
             status: 200,

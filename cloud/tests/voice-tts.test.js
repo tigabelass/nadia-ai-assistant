@@ -1,6 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  GEMINI_MODELS_TTS,
+  bangunPromptTtsUntukModel,
+  apakahModelTtsVerbatimMurni,
+  hitungHashCacheSuara,
+  bacaCacheSuaraD1,
+  simpanCacheSuaraD1,
   siapkanTeksSuaraNadia,
   ekstrakPcm16Bersih,
   pcm16KeMp3,
@@ -161,6 +167,89 @@ describe("voice-tts Nadia (Gemini Native TTS + MP3 + Telegram Voice Note)", () =
 
     const markup = sisipkanTombolDengarSuara(null);
     assert.equal(markup.inline_keyboard[0][0].callback_data, "suara:terakhir");
+  });
+
+  it("bangunPromptTtsUntukModel menjaga model 3.x 100% murni dan membungkus gemini-2.5 dengan #### TRANSCRIPT", () => {
+    // Urutan wajib: seluruh model 3.x verbatim murni di depan sebelum 2.5
+    assert.deepEqual(GEMINI_MODELS_TTS.slice(0, 3), [
+      "gemini-3.8-flash-lite-tts",
+      "gemini-3.8-flash-tts",
+      "gemini-3.1-flash-tts-preview",
+    ]);
+    assert.equal(GEMINI_MODELS_TTS[3], "gemini-2.5-flash-preview-tts");
+
+    const kalimat = "Jangan diam aja dong do, aku berasa kayak manekin etalase toko nih.";
+    assert.equal(bangunPromptTtsUntukModel("gemini-3.8-flash-lite-tts", kalimat), kalimat);
+    assert.equal(bangunPromptTtsUntukModel("gemini-3.1-flash-tts-preview", kalimat), kalimat);
+    assert.equal(apakahModelTtsVerbatimMurni("gemini-3.1-flash-tts-preview"), true);
+
+    const prompt25 = bangunPromptTtsUntukModel("gemini-2.5-flash-preview-tts", kalimat);
+    assert.match(prompt25, /#### TRANSCRIPT\n/);
+    assert.ok(prompt25.endsWith(kalimat));
+    assert.doesNotMatch(prompt25, /Say the following/i);
+    assert.equal(apakahModelTtsVerbatimMurni("gemini-2.5-flash-preview-tts"), false);
+  });
+
+  it("simpanCacheSuaraD1 & bacaCacheSuaraD1 menyimpan permanen audio model 3.x verbatim dan menolak model 2.5", async () => {
+    resetCacheModelTts();
+    const rows = new Map();
+    const mockDb = {
+      prepare(sql) {
+        return {
+          args: [],
+          bind(...a) {
+            this.args = a;
+            return this;
+          },
+          async run() {
+            if (sql.startsWith("INSERT OR REPLACE INTO voice_cache")) {
+              const [hash, mime, model, voice, audio_b64, created_at] = this.args;
+              rows.set(hash, { mime, model, voice, audio_b64, created_at });
+            }
+            return { success: true };
+          },
+          async first() {
+            if (sql.startsWith("SELECT mime")) {
+              return rows.get(this.args[0]) || null;
+            }
+            return null;
+          },
+        };
+      },
+    };
+    const env = { DB: mockDb };
+    const pcm = new Uint8Array(Buffer.from(buatPcmDummyBase64(4800), "base64"));
+    const hash = await hitungHashCacheSuara("Aoede", "Halo Aldo!");
+
+    // Tolak penyimpanan permanen untuk gemini-2.5 (mencegah cache teracuni)
+    const tolak25 = await simpanCacheSuaraD1(env, hash, {
+      provider: "gemini-tts",
+      verbatimMurni: false,
+      model: "gemini-2.5-flash-preview-tts",
+      voiceName: "Aoede",
+      pcmBytes: pcm,
+      sampleRate: 24000,
+      mimeType: "audio/wav",
+    });
+    assert.equal(tolak25, false);
+    assert.equal(await bacaCacheSuaraD1(env, hash), null);
+
+    // Simpan permanen untuk gemini-3.x verbatim murni
+    const simpan3 = await simpanCacheSuaraD1(env, hash, {
+      provider: "gemini-tts",
+      verbatimMurni: true,
+      model: "gemini-3.8-flash-lite-tts",
+      voiceName: "Aoede",
+      pcmBytes: pcm,
+      sampleRate: 24000,
+      mimeType: "audio/wav",
+    });
+    assert.equal(simpan3, true);
+    const hit = await bacaCacheSuaraD1(env, hash);
+    assert.ok(hit);
+    assert.equal(hit.voiceName, "Aoede");
+    assert.equal(hit.mimeType, "audio/mpeg");
+    assert.ok(hit.audioBytes.byteLength > 100);
   });
 
   it("kirimVoiceTelegram mengirim multipart sendVoice ke Bot API Telegram", async () => {

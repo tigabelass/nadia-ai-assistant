@@ -106,16 +106,27 @@ const YAPPING_POOL = [
   },
 ];
 
-function bersihkanUntukUcapDanBubble(rawText) {
-  return String(rawText || "")
+function bersihkanUntukUcapDanBubble(rawText, maxChars = 260) {
+  const s = String(rawText || "")
     .split(/\n+⚡\s*Aksi\b/i)[0]
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/https?:\/\/\S+/gi, " ")
     .replace(/[*_~#>|•]+/g, " ")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 230);
+    .trim();
+  if (!s || s.length <= maxChars) return s;
+  const potong = s.slice(0, maxChars);
+  const batasKalimat = Math.max(
+    potong.lastIndexOf(". "),
+    potong.lastIndexOf("! "),
+    potong.lastIndexOf("? ")
+  );
+  if (batasKalimat >= Math.floor(maxChars * 0.45)) {
+    return potong.slice(0, batasKalimat + 1).trim();
+  }
+  const spasiTerakhir = potong.lastIndexOf(" ");
+  return (spasiTerakhir > 40 ? potong.slice(0, spasiTerakhir) : potong).trim();
 }
 
 export default function NadiaVtuberStage({
@@ -139,6 +150,8 @@ export default function NadiaVtuberStage({
   const visibleRef = useRef(true);
   const audioUnlockedRef = useRef(false);
   const bubbleTimerRef = useRef(null);
+  const quotaCooldownUntilRef = useRef(0);
+  const quotaToastShownRef = useRef(false);
 
   const [ready, setReady] = useState(false);
   const [framing, setFraming] = useState("full");
@@ -194,9 +207,15 @@ export default function NadiaVtuberStage({
   }
 
   // Satu kalimat utuh = satu request murni suara Aoede (strictVoice: true agar TIDAK PERNAH campur suara robot fallback!)
-  async function ambilBufferTtsUtuh(kalimat, signal) {
+  async function ambilBufferTtsUtuh(kalimat, signal, dariAutoYap = false) {
     const cached = ttsCacheRef.current.get(kalimat);
     if (cached) return cached;
+
+    if (dariAutoYap && Date.now() < quotaCooldownUntilRef.current) {
+      const qErr = new Error("HTTP 429");
+      qErr.isQuota = true;
+      throw qErr;
+    }
 
     const res = await fetch(`${apiBase}/api/tts`, {
       method: "POST",
@@ -209,13 +228,21 @@ export default function NadiaVtuberStage({
         voice: "Aoede",
         format: "wav",
         strictVoice: true,
-        v: 5,
+        v: 6,
       }),
       signal,
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      const err = new Error(`HTTP ${res.status}`);
+      if (res.status === 429) {
+        err.isQuota = true;
+        quotaCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+      }
+      throw err;
+    }
+    quotaCooldownUntilRef.current = 0;
     const buf = await res.arrayBuffer();
-    if (ttsCacheRef.current.size >= 30) {
+    if (ttsCacheRef.current.size >= 40) {
       const oldest = ttsCacheRef.current.keys().next().value;
       ttsCacheRef.current.delete(oldest);
     }
@@ -315,14 +342,17 @@ export default function NadiaVtuberStage({
     const abortCtrl = new AbortController();
     ttsAbortRef.current = abortCtrl;
     callCtrl((c) => c.stopAudio());
+    // Bersihkan bubble kalimat sebelumnya seketika agar TIDAK PERNAH tertinggal saat memuat suara kalimat baru!
+    showBubble("", 0);
+    setSpeaking(false);
 
-    // Mode Mute: langsung tampilkan bubble & gerak mulut hening pada kalimat yang persis sama
+    // Mode Mute: langsung tampilkan bubble & gerak kepala hening pada kalimat yang persis sama
     if (!voiceOnRef.current || !adminPinRef.current) {
       if (tempExpr && exprChoiceRef.current === "auto") {
         callCtrl((c) => c.setExpr(tempExpr));
       }
+      callCtrl((c) => c.nod());
       showBubble(kalimat, 6500);
-      callCtrl((c) => c.speak(kalimat));
       return;
     }
 
@@ -330,7 +360,7 @@ export default function NadiaVtuberStage({
     if (!isCached) setLoadingVoice(true);
 
     try {
-      const buf = await ambilBufferTtsUtuh(kalimat, abortCtrl.signal);
+      const buf = await ambilBufferTtsUtuh(kalimat, abortCtrl.signal, dariAutoYap);
       if (abortCtrl.signal.aborted || ttsRunIdRef.current !== runId) return;
 
       await new Promise((resolve, reject) => {
@@ -370,13 +400,19 @@ export default function NadiaVtuberStage({
       if (err?.name === "AbortError" || ttsRunIdRef.current !== runId) return;
       setLoadingVoice(false);
       setSpeaking(false);
+      if (err?.isQuota && !quotaToastShownRef.current) {
+        quotaToastShownRef.current = true;
+        onToast?.(
+          "Kuota suara harian Gemini Aoede lagi limit (Free Tier) — Nadia lanjut yapping pakai teks dulu ya!"
+        );
+      }
       // Jika kuota Gemini sedang jeda atau autoplay masih tertahan, tampilkan bubble hening untuk kalimat yang sama (bukan suara lain!)
       if (!String(err?.message || "").includes("AUDIO_SUSPENDED")) {
         if (tempExpr && exprChoiceRef.current === "auto") {
           callCtrl((c) => c.setExpr(tempExpr));
         }
+        callCtrl((c) => c.nod());
         showBubble(kalimat, 6000);
-        callCtrl((c) => c.speak(kalimat));
       }
     }
   }
@@ -412,7 +448,7 @@ export default function NadiaVtuberStage({
           }
         }
         if (!cancelled) {
-          const nextDelay = 32000 + Math.floor(Math.random() * 16000);
+          const nextDelay = 52000 + Math.floor(Math.random() * 22000);
           jadwalkanYapBerikutnya(nextDelay);
         }
       }, delayMs);
