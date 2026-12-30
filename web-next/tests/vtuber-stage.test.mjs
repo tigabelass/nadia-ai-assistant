@@ -39,4 +39,19 @@ describe("Nadia 2D WebGL2 VTuber dashboard integration", () => {
     assert.match(pageSrc, /<NadiaVtuberStage/);
     assert.match(pageSrc, /speechEvent=\{vtuberSpeech\}/);
   });
+
+  it("NadiaLobby desktop terpasang dengan latar kamar Gen Z, panel detail, dan toggle Mode Klasik", () => {
+    const bgPath = path.resolve("public/lobby/kamar-nadia.jpg");
+    assert.ok(fs.existsSync(bgPath), "Background kamar-nadia.jpg harus tersedia");
+    assert.ok(fs.statSync(bgPath).size > 50_000, "Background kamar-nadia.jpg tidak boleh kosong");
+
+    const lobbySrc = fs.readFileSync(path.resolve("components/NadiaLobby.jsx"), "utf8");
+    const pageSrc = fs.readFileSync(path.resolve("app/page.jsx"), "utf8");
+    assert.match(lobbySrc, /\/lobby\/kamar-nadia\.jpg/);
+    assert.match(lobbySrc, /NGOBROL SAMA NADIA/);
+    assert.match(lobbySrc, /onModeKlasik/);
+    assert.match(pageSrc, /<NadiaLobby/);
+    assert.match(pageSrc, /variant="lobby"/);
+    assert.match(pageSrc, /Buka Mode Lobby Nadia/);
+  });
 });

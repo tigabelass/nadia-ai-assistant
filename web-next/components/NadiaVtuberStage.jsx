@@ -140,6 +140,7 @@ export default function NadiaVtuberStage({
   persenBudget = 0,
   speechEvent = null,
   onToast,
+  variant = "card",
 }) {
   const stageRef = useRef(null);
   const iframeRef = useRef(null);
@@ -152,6 +153,7 @@ export default function NadiaVtuberStage({
   const bubbleTimerRef = useRef(null);
   const quotaCooldownUntilRef = useRef(0);
   const quotaToastShownRef = useRef(false);
+  const lastSpeechIdRef = useRef(0);
 
   const [ready, setReady] = useState(false);
   const [framing, setFraming] = useState("full");
@@ -463,10 +465,25 @@ export default function NadiaVtuberStage({
     };
   }, [ready, adminPin, yapOn, voiceOn, audioUnlocked]);
 
+  // Bersihkan audio, abort fetch TTS, dan hapus timer seketika saat panggung unmount (mis. pindah Lobby <-> Klasik)
+  useEffect(() => {
+    return () => {
+      ttsRunIdRef.current += 1;
+      if (ttsAbortRef.current) ttsAbortRef.current.abort();
+      if (bubbleTimerRef.current) clearTimeout(bubbleTimerRef.current);
+      try {
+        iframeRef.current?.contentWindow?.__nadiaCtrl?.stopAudio?.();
+      } catch {}
+    };
+  }, []);
+
   // Listen for iframe ready & tap events
   useEffect(() => {
     function onMsg(ev) {
       if (!ev?.data) return;
+      if (ev.source && iframeRef.current?.contentWindow && ev.source !== iframeRef.current.contentWindow) {
+        return;
+      }
       if (ev.data.type === "nadia-vtuber-ready") {
         setReady(true);
       } else if (ev.data.type === "nadia-vtuber-tap") {
@@ -540,7 +557,8 @@ export default function NadiaVtuberStage({
 
   // Trigger live voice + formant lip-sync + expression whenever Nadia replies in chat or celebrates XP
   useEffect(() => {
-    if (!ready || !speechEvent?.id) return;
+    if (!ready || !speechEvent?.id || speechEvent.id === lastSpeechIdRef.current) return;
+    lastSpeechIdRef.current = speechEvent.id;
     if (speechEvent.text) {
       ucapkanDenganSuara(speechEvent.text, MOOD_TO_EXPR[speechEvent.mood] || "にこ", false);
     } else if (speechEvent.nod) {
@@ -621,6 +639,156 @@ export default function NadiaVtuberStage({
     });
     const item = ambilSatuYapping();
     ucapkanDenganSuara(item.text, item.expr, false);
+  }
+
+  if (variant === "lobby") {
+    return (
+      <div
+        ref={stageRef}
+        className="relative flex h-full w-full flex-col justify-end overflow-visible bg-transparent"
+      >
+        {/* Ground shadow under Nadia's feet on the bedroom rug */}
+        {framing === "full" && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-12 left-1/2 h-6 w-48 -translate-x-1/2 rounded-full bg-slate-950/35 blur-lg"
+          />
+        )}
+
+        {!ready && (
+          <div
+            role="status"
+            aria-busy="true"
+            className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2.5"
+          >
+            <img
+              src={`/nadia/${mood}.jpg`}
+              alt="Memuat Nadia Live 2D"
+              className="h-24 w-24 rounded-3xl object-cover border-2 border-amber-300/80 shadow-xl animate-float"
+            />
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-950/75 px-3.5 py-1.5 text-xs font-semibold text-white border border-white/15 shadow-lg backdrop-blur-md">
+              <Sparkles className="h-3.5 w-3.5 text-amber-300 animate-spin" />
+              Menyiapkan Nadia di Kamar...
+            </span>
+          </div>
+        )}
+
+        {/* Full-Height Transparent WebGL2 Nadia Canvas */}
+        <iframe
+          ref={iframeRef}
+          title="Avatar Interaktif 2D Nadia"
+          src="/vtuber/embed.html?model=nadia&ui=0&bg=transparent&mode=mouse&embed=1&framing=full"
+          className={`absolute inset-0 h-full w-full border-0 bg-transparent transition-opacity duration-500 ${
+            ready ? "opacity-100" : "opacity-0"
+          }`}
+          allow="microphone; autoplay"
+        />
+
+        {/* Floating VTuber Speech Bubble (muncul tepat saat suara Nadia mulai keluar!) */}
+        {bubbleText && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none relative z-20 mx-auto mb-2.5 max-w-md rounded-2xl border border-amber-200/40 bg-slate-950/85 px-4 py-2.5 text-center text-xs font-semibold leading-relaxed text-white shadow-[0_12px_32px_rgba(0,0,0,0.45)] backdrop-blur-md animate-modal-in"
+          >
+            &ldquo;{bubbleText}&rdquo;
+          </div>
+        )}
+
+        {/* Compact Floating Lobby Control Dock */}
+        <div className="relative z-20 mx-auto mb-1.5 flex flex-wrap items-center justify-center gap-1 rounded-full border border-white/15 bg-slate-950/65 px-2.5 py-1.5 shadow-xl backdrop-blur-md">
+          <span className="inline-flex items-center gap-1.5 px-2 text-[10.5px] font-bold text-slate-200">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                speaking ? "bg-amber-400 animate-ping" : "bg-emerald-400 animate-pulse"
+              }`}
+            />
+            {speaking ? "Yapping..." : loadingVoice ? "Tarik Napas..." : "Nadia Live"}
+          </span>
+          <span className="h-3.5 w-px bg-white/15" />
+          <button
+            type="button"
+            onClick={handleYapToggle}
+            aria-pressed={yapOn}
+            title={yapOn ? "Auto-Yapping Aktif" : "Auto-Yapping Mati"}
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
+              yapOn
+                ? "bg-amber-300 text-slate-950"
+                : "bg-white/10 text-slate-300 hover:bg-white/20"
+            }`}
+          >
+            <MessageCircle className="h-2.5 w-2.5" />
+            {yapOn ? "Yap ON" : "Yap OFF"}
+          </button>
+          <button
+            type="button"
+            onClick={handleSapa}
+            disabled={loadingVoice}
+            title="Pancing Nadia ngoceh sekarang"
+            className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold text-white transition hover:bg-white/20 disabled:opacity-50"
+          >
+            {loadingVoice ? (
+              <Loader2 className="h-2.5 w-2.5 animate-spin text-amber-300" />
+            ) : (
+              <Sparkles className="h-2.5 w-2.5 text-amber-300" />
+            )}
+            Yap!
+          </button>
+          <button
+            type="button"
+            onClick={handleVoiceToggle}
+            aria-pressed={voiceOn}
+            title={voiceOn ? "Suara ON" : "Suara Mute"}
+            className={`inline-flex items-center justify-center rounded-full p-1 transition ${
+              voiceOn ? "bg-emerald-400/20 text-emerald-300" : "bg-white/10 text-slate-400"
+            }`}
+          >
+            {voiceOn ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
+          </button>
+          <button
+            type="button"
+            onClick={handleMicToggle}
+            aria-pressed={micOn}
+            title="Lip-Sync Mikrofon"
+            className={`inline-flex items-center justify-center rounded-full p-1 transition ${
+              micOn ? "bg-emerald-500 text-white" : "bg-white/10 text-slate-300 hover:bg-white/20"
+            }`}
+          >
+            {micOn ? <Mic className="h-3 w-3" /> : <MicOff className="h-3 w-3" />}
+          </button>
+          <button
+            type="button"
+            onClick={handleFramingToggle}
+            title={framing === "full" ? "Zoom Close-Up" : "Full Body"}
+            className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold text-slate-100 transition hover:bg-white/20"
+          >
+            {framing === "full" ? <Maximize2 className="h-2.5 w-2.5 text-amber-300" /> : <Minimize2 className="h-2.5 w-2.5 text-emerald-300" />}
+            {framing === "full" ? "Close-Up" : "Full"}
+          </button>
+          <span className="h-3.5 w-px bg-white/15" />
+          <div className="flex items-center gap-0.5">
+            {EXPR_PILLS.map((pill) => {
+              const active = exprChoice === pill.id;
+              return (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => handleSelectExpr(pill)}
+                  aria-pressed={active}
+                  className={`rounded-full px-2 py-0.5 text-[9.5px] font-bold transition ${
+                    active
+                      ? "bg-white text-slate-950"
+                      : "text-slate-300 hover:bg-white/15 hover:text-white"
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (

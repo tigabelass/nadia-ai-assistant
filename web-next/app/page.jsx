@@ -37,6 +37,7 @@ import LockScreen from "../components/LockScreen";
 import DonutChart from "../components/DonutChart";
 import NadiaChat from "../components/NadiaChat";
 import NadiaVtuberStage from "../components/NadiaVtuberStage";
+import NadiaLobby from "../components/NadiaLobby";
 import ConfettiBurst from "../components/ConfettiBurst";
 import FocusTimer from "../components/FocusTimer";
 import WatchTelemetry from "../components/WatchTelemetry";
@@ -138,6 +139,9 @@ export default function DashboardPage() {
   const [pinError, setPinError] = useState("");
   const [pinLoading, setPinLoading] = useState(false);
   const [tabAktif, setTabAktif] = useState("overview");
+  const [modeTampilan, setModeTampilan] = useState("lobby");
+  const [lobbyPanel, setLobbyPanel] = useState(null);
+  const [isDesktop, setIsDesktop] = useState(null);
 
   // Data utama
   const [tugas, setTugas] = useState([]);
@@ -241,6 +245,20 @@ export default function DashboardPage() {
     });
   }
 
+  function ubahModeTampilan(nextMode) {
+    setModeTampilan(nextMode);
+    setLobbyPanel(null);
+    setVtuberSpeech(null);
+    try {
+      localStorage.setItem("nadiaViewMode", nextMode);
+    } catch {}
+    showToast(
+      nextMode === "lobby"
+        ? "Masuk Mode Lobby Nadia! Klik menu di bawah buat buka detail."
+        : "Pindah ke Mode Klasik (Dashboard Lengkap)."
+    );
+  }
+
   // Partial update: hanya kirim field yang berubah supaya tidak menimpa data dari Telegram!
   async function sinkronServer(patch, pinOverride) {
     const pinDipakai = pinOverride ?? adminPin;
@@ -334,7 +352,16 @@ export default function DashboardPage() {
       const savedTheme = localStorage.getItem("nadiaTheme") || "light";
       setTema(savedTheme);
       document.documentElement.dataset.theme = savedTheme;
+      const savedView = localStorage.getItem("nadiaViewMode");
+      if (savedView === "klasik" || savedView === "lobby") {
+        setModeTampilan(savedView);
+      }
     } catch {}
+
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const syncDesktop = () => setIsDesktop(mq.matches);
+    syncDesktop();
+    mq.addEventListener?.("change", syncDesktop);
 
     const updateJam = () => {
       const d = new Date();
@@ -347,7 +374,10 @@ export default function DashboardPage() {
 
     const saved = sessionStorage.getItem("adminPin") || "";
     verifikasiPin(saved, true);
-    return () => clearInterval(clockId);
+    return () => {
+      clearInterval(clockId);
+      mq.removeEventListener?.("change", syncDesktop);
+    };
   }, []);
 
   // Auto-sync data terbaru dari Cloudflare D1 tiap kali tab browser dibuka kembali
@@ -933,153 +963,75 @@ export default function DashboardPage() {
     { id: "nadia", label: "Chat Nadia", shortLabel: "Nadia", icon: Sparkles },
   ];
 
-  const showTugas = tabAktif === "overview" || tabAktif === "tugas";
-  const showKeuangan = tabAktif === "overview" || tabAktif === "keuangan";
-  const showJurnal = tabAktif === "jurnal";
-  const showNadia = tabAktif === "overview" || tabAktif === "nadia";
+  const viewportSiap = isDesktop !== null;
+  const lobbyAktif = isDesktop === true && modeTampilan === "lobby";
+  const tabTampil = lobbyAktif ? lobbyPanel || "overview" : tabAktif;
 
-  return (
-    <div className="min-h-screen overflow-x-hidden pb-28 lg:pb-10">
-      {!unlocked && (
-        <LockScreen onUnlock={(p) => verifikasiPin(p, false)} error={pinError} loading={pinLoading} />
+  const showTugas = lobbyAktif ? tabTampil === "tugas" : tabTampil === "overview" || tabTampil === "tugas";
+  const showKeuangan = lobbyAktif ? tabTampil === "keuangan" : tabTampil === "overview" || tabTampil === "keuangan";
+  const showJurnal = tabTampil === "jurnal";
+  const showNadia = lobbyAktif ? tabTampil === "nadia" : tabTampil === "overview" || tabTampil === "nadia";
+
+  const kontenWorkspace = (
+    <>
+      {/* Quick Action & Command Bar (hanya tampil di Mode Klasik / Mobile) */}
+      {!lobbyAktif && (
+        <QuickCommandBar
+          tema={tema}
+          onToggleTema={toggleTema}
+          onQuickTambahTugas={tambahTugasKilat}
+          onQuickCatatUang={tambahTransaksiKilat}
+          onPindahTab={setTabAktif}
+          onRefreshQuote={refreshQuotesAI}
+          refreshingQuotes={refreshingQuotes}
+          jamSekarang={jamSekarang}
+          avatarMood={nadiaState.mood}
+          onKunci={() => {
+            sessionStorage.removeItem("adminPin");
+            setAdminPin("");
+            setUnlocked(false);
+          }}
+        />
       )}
-      <ConfettiBurst event={celebration} />
 
-      <div className="mx-auto flex max-w-7xl gap-6 px-3.5 pt-3.5 sm:px-6 sm:pt-5 lg:px-8">
-        {/* Sidebar Desktop */}
-        <aside className="rpg-surface hidden lg:flex w-64 shrink-0 flex-col justify-between sticky top-5 h-[calc(100vh-2.5rem)] rounded-3xl border-2 border-white/80 bg-white/85 p-5 shadow-pop backdrop-blur-md">
-          <div>
-            <div className="flex items-center gap-3 px-2 pb-5 border-b border-slate-100">
-              <img
-                src={`/nadia/${nadiaState.mood}.jpg`}
-                alt="Nadia"
-                className="h-12 w-12 rounded-2xl object-cover border-2 border-emerald-300 shadow-sm transition-all duration-300"
+      {/* Header Hero RPG Dinamis + Live 2D VTuber Nadia + Quote Mingguan */}
+      <section
+        className={`${
+          lobbyAktif
+            ? tabTampil === "overview"
+              ? "grid"
+              : "hidden"
+            : tabTampil === "overview" || tabTampil === "nadia"
+            ? "grid"
+            : "hidden lg:grid"
+        } gap-4 xl:grid-cols-12 items-stretch`}
+      >
+        {/* Panggung Live 2D WebGL2 Full-Body Nadia (di Mode Lobby sudah tampil besar di kamar) */}
+        {!lobbyAktif && viewportSiap && (
+          <div className="min-w-0 xl:col-span-5 flex">
+            <div className="w-full">
+              <NadiaVtuberStage
+                apiBase={API_BASE}
+                adminPin={adminPin}
+                mood={chatMoodOverride || nadiaState.mood}
+                level={levelSekarang}
+                sisaTugas={sisaTugas}
+                totalTugas={totalTugas}
+                jamTidur={Number(kesehatan?.jam_tidur) || 0}
+                persenBudget={persenBudget}
+                speechEvent={vtuberSpeech}
+                onToast={showToast}
               />
-              <div>
-                <p className="rpg-text-strong text-base font-extrabold tracking-tight text-forest-950">Nadia</p>
-                <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600">
-                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                  Bestie & Chief of Staff
-                </p>
-              </div>
             </div>
-
-            <nav className="mt-5 space-y-1.5">
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const active = tabAktif === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setTabAktif(item.id)}
-                    className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-semibold transition ${
-                      active
-                        ? "bg-forest-900 text-white shadow-glow"
-                        : "text-slate-600 hover:bg-forest-50 hover:text-forest-900"
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" />
-                    {item.label}
-                  </button>
-                );
-              })}
-            </nav>
           </div>
+        )}
 
-          <div className="space-y-2 border-t border-slate-100 pt-4">
-            <button
-              type="button"
-              onClick={() => {
-                muatData(adminPin);
-                showToast("Data disinkronkan dari Cloud!");
-              }}
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-forest-900"
-            >
-              <RefreshCw className={`h-4 w-4 text-forest-700 ${syncing ? "animate-spin" : ""}`} />
-              Sinkronkan Data
-            </button>
-            <button
-              type="button"
-              onClick={exportCSV}
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-forest-900"
-            >
-              <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
-              Export Excel (CSV)
-            </button>
-            <button
-              type="button"
-              onClick={backupJSON}
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-forest-900"
-            >
-              <Download className="h-4 w-4 text-slate-500" />
-              Backup JSON
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                sessionStorage.removeItem("adminPin");
-                setAdminPin("");
-                setUnlocked(false);
-              }}
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-50"
-            >
-              <Lock className="h-4 w-4" />
-              Kunci Dashboard
-            </button>
-          </div>
-        </aside>
-
-        {/* Main Workspace */}
-        <main className="min-w-0 flex-1 space-y-4 sm:space-y-5">
-          {/* Quick Action & Command Bar (Ctrl+K + Theme Switcher + Mobile Top Bar) */}
-          <QuickCommandBar
-            tema={tema}
-            onToggleTema={toggleTema}
-            onQuickTambahTugas={tambahTugasKilat}
-            onQuickCatatUang={tambahTransaksiKilat}
-            onPindahTab={setTabAktif}
-            onRefreshQuote={refreshQuotesAI}
-            refreshingQuotes={refreshingQuotes}
-            jamSekarang={jamSekarang}
-            avatarMood={nadiaState.mood}
-            onKunci={() => {
-              sessionStorage.removeItem("adminPin");
-              setAdminPin("");
-              setUnlocked(false);
-            }}
-          />
-
-          {/* Header Hero RPG Dinamis + Live 2D VTuber Nadia + Quote Mingguan */}
-          <section
-            className={`${
-              tabAktif === "overview" || tabAktif === "nadia" ? "grid" : "hidden lg:grid"
-            } gap-4 xl:grid-cols-12 items-stretch`}
-          >
-            {/* Panggung Live 2D WebGL2 Full-Body Nadia */}
-            <div className="min-w-0 xl:col-span-5 flex">
-              <div className="w-full">
-                <NadiaVtuberStage
-                  apiBase={API_BASE}
-                  adminPin={adminPin}
-                  mood={chatMoodOverride || nadiaState.mood}
-                  level={levelSekarang}
-                  sisaTugas={sisaTugas}
-                  totalTugas={totalTugas}
-                  jamTidur={Number(kesehatan?.jam_tidur) || 0}
-                  persenBudget={persenBudget}
-                  speechEvent={vtuberSpeech}
-                  onToast={showToast}
-                />
-              </div>
-            </div>
-
-            {/* Kolom Status RPG + Quote Mingguan (Di HP disembunyikan saat di tab Chat Nadia agar fokus Live Avatar + Chat) */}
-            <div
-              className={`${
-                tabAktif === "nadia" ? "hidden lg:flex" : "flex"
-              } min-w-0 xl:col-span-7 flex-col justify-between gap-4`}
-            >
+        {/* Kolom Status RPG + Quote Mingguan (Di HP disembunyikan saat di tab Chat Nadia agar fokus Live Avatar + Chat) */}
+        <div
+          className={`${
+            !lobbyAktif && tabTampil === "nadia" ? "hidden lg:flex" : "flex"
+          } min-w-0 ${lobbyAktif ? "xl:col-span-12" : "xl:col-span-7"} flex-col justify-between gap-4`}
+        >
               <div className="min-w-0 rpg-card rpg-surface flex-1 flex flex-col justify-between rounded-3xl border-2 border-white/85 bg-white/85 p-4 sm:p-6 shadow-pop backdrop-blur-md">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -1093,7 +1045,7 @@ export default function DashboardPage() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => setTabAktif("nadia")}
+                    onClick={() => (lobbyAktif ? setLobbyPanel("nadia") : setTabAktif("nadia"))}
                     className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800 border border-emerald-200/80 transition hover:bg-emerald-100"
                   >
                     <Sparkles className="h-3 w-3 text-emerald-600" />
@@ -1187,7 +1139,13 @@ export default function DashboardPage() {
           {/* 4 KPI Cards — Symmetrical Bento di HP (Full + 2-Col + Full) & 4-Col di Desktop */}
           <section
             className={`${
-              tabAktif === "overview" || tabAktif === "keuangan" ? "grid" : "hidden lg:grid"
+              lobbyAktif
+                ? tabTampil === "overview" || tabTampil === "keuangan"
+                  ? "grid"
+                  : "hidden"
+                : tabTampil === "overview" || tabTampil === "keuangan"
+                ? "grid"
+                : "hidden lg:grid"
             } grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4`}
           >
             {/* Kartu Saldo Harian (Fintech Metal Card) */}
@@ -1275,10 +1233,10 @@ export default function DashboardPage() {
           </section>
 
           {/* Ring Kesehatan — Redmi Watch 5 Lite */}
-          {tabAktif === "overview" && <WatchTelemetry kesehatan={kesehatan} />}
+          {tabTampil === "overview" && <WatchTelemetry kesehatan={kesehatan} />}
 
           {/* Papan Tujuan & Jadwal Aktif (Sync Telegram /tujuan & /jadwal) */}
-          {(tabAktif === "overview" || tabAktif === "tugas") && (
+          {(tabTampil === "overview" || tabTampil === "tugas") && (
             <GoalsSchedulePanel
               tujuan={tujuan}
               jadwal={jadwal}
@@ -1289,7 +1247,7 @@ export default function DashboardPage() {
           )}
 
           {/* Mode Fokus Pomodoro RPG + Misi RPG & Skill Tree */}
-          {(tabAktif === "overview" || tabAktif === "tugas") && (
+          {(lobbyAktif ? tabTampil === "tugas" : tabTampil === "overview" || tabTampil === "tugas") && (
             <section className="grid gap-4 sm:gap-6 xl:grid-cols-12">
               <div className="min-w-0 xl:col-span-5">
                 <FocusTimer
@@ -1430,7 +1388,7 @@ export default function DashboardPage() {
           {(showTugas || showKeuangan) && (
             <section
               className={`${
-                tabAktif === "overview" ? "hidden lg:grid" : "grid"
+                tabTampil === "overview" ? "hidden lg:grid" : "grid"
               } gap-4 sm:gap-6 ${showTugas && showKeuangan ? "xl:grid-cols-12" : ""}`}
             >
               {/* Kartu Tugas */}
@@ -1833,7 +1791,7 @@ export default function DashboardPage() {
           {showKeuangan && (
             <section
               className={`${
-                tabAktif === "overview" ? "hidden lg:grid" : "grid"
+                tabTampil === "overview" ? "hidden lg:grid" : "grid"
               } gap-4 sm:gap-6 xl:grid-cols-12`}
             >
               <div className="min-w-0 rpg-surface xl:col-span-7 rounded-3xl border-2 border-white/80 bg-white/90 p-4 sm:p-6 shadow-pop backdrop-blur-sm">
@@ -2068,7 +2026,7 @@ export default function DashboardPage() {
 
           {/* Nadia Chat (Di HP: tampil penuh di tab Nadia agar Home tetap ringkas) */}
           {showNadia && (
-            <div className={tabAktif === "overview" ? "hidden lg:block" : "block"}>
+            <div className={!lobbyAktif && tabTampil === "overview" ? "hidden lg:block" : "block"}>
               <NadiaChat
               apiBase={API_BASE}
               adminPin={adminPin}
@@ -2101,37 +2059,208 @@ export default function DashboardPage() {
             />
             </div>
           )}
-        </main>
-      </div>
+    </>
+  );
 
-      {/* Bottom Floating Nav untuk Mobile (Full-Width 5-Col App Dock, aman di 320px-430px) */}
-      <nav
-        aria-label="Navigasi utama mobile"
-        className="lg:hidden fixed inset-x-3 bottom-3 z-40 mx-auto grid max-w-md grid-cols-5 items-center gap-1 rounded-2xl border border-white/15 bg-forest-950/95 p-1.5 shadow-elevated backdrop-blur-md"
-      >
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const active = tabAktif === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                setTabAktif(item.id);
-                window.scrollTo({ top: 0, behavior: "smooth" });
-              }}
-              className={`rpg-press flex flex-col items-center justify-center gap-0.5 rounded-xl py-2 text-[10px] font-bold transition ${
-                active
-                  ? "bg-emerald-400 text-forest-950 shadow-sm"
-                  : "text-emerald-100/75 hover:text-white"
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-              <span className="truncate">{item.shortLabel}</span>
-            </button>
-          );
-        })}
-      </nav>
+  return (
+    <div className={lobbyAktif ? "min-h-screen overflow-hidden" : "min-h-screen overflow-x-hidden pb-28 lg:pb-10"}>
+      {!unlocked && (
+        <LockScreen onUnlock={(p) => verifikasiPin(p, false)} error={pinError} loading={pinLoading} />
+      )}
+      <ConfettiBurst event={celebration} />
+
+      {lobbyAktif ? (
+        <NadiaLobby
+          stage={
+            <NadiaVtuberStage
+              variant="lobby"
+              apiBase={API_BASE}
+              adminPin={adminPin}
+              mood={chatMoodOverride || nadiaState.mood}
+              level={levelSekarang}
+              sisaTugas={sisaTugas}
+              totalTugas={totalTugas}
+              jamTidur={Number(kesehatan?.jam_tidur) || 0}
+              persenBudget={persenBudget}
+              speechEvent={vtuberSpeech}
+              onToast={showToast}
+            />
+          }
+          panelAktif={lobbyPanel}
+          panelContent={lobbyPanel ? kontenWorkspace : null}
+          onBukaPanel={(id) => setLobbyPanel(id)}
+          onTutupPanel={() => setLobbyPanel(null)}
+          profil={{
+            mood: chatMoodOverride || nadiaState.mood,
+            level: levelSekarang,
+            gelar: gelarLevel(levelSekarang),
+            xpDalamLevel,
+            streakHari: streak?.hari || 0,
+            salam,
+            jam: jamSekarang || "--:--",
+          }}
+          saldo={{
+            harian: ringkasan.saldo.Harian,
+            harianPenuh: formatRupiah(ringkasan.saldo.Harian),
+            darurat: ringkasan.saldo["Dana Darurat"],
+            daruratPenuh: formatRupiah(ringkasan.saldo["Dana Darurat"]),
+            investasi: ringkasan.saldo.Investasi,
+            investasiPenuh: formatRupiah(ringkasan.saldo.Investasi),
+          }}
+          tugas={tugas}
+          onToggleTugas={toggleTugas}
+          progresTugas={{ selesai: selesaiTugas, total: totalTugas, persen: persenTugas }}
+          quest={quest}
+          kesehatan={kesehatan}
+          quote={quote}
+          onNextQuote={() => setIndexQuote((i) => (i + 1) % daftarQuoteAktif.length)}
+          statusNadia={nadiaState}
+          tema={tema}
+          onToggleTema={toggleTema}
+          onSync={() => {
+            muatData(adminPin);
+            showToast("Data disinkronkan dari Cloud!");
+          }}
+          syncing={syncing}
+          onModeKlasik={() => ubahModeTampilan("klasik")}
+          onKunci={() => {
+            sessionStorage.removeItem("adminPin");
+            setAdminPin("");
+            setUnlocked(false);
+          }}
+        />
+      ) : (
+        <>
+          <div className="mx-auto flex max-w-7xl gap-6 px-3.5 pt-3.5 sm:px-6 sm:pt-5 lg:px-8">
+            {/* Sidebar Desktop (Mode Klasik) */}
+            <aside className="rpg-surface hidden lg:flex w-64 shrink-0 flex-col justify-between sticky top-5 h-[calc(100vh-2.5rem)] rounded-3xl border-2 border-white/80 bg-white/85 p-5 shadow-pop backdrop-blur-md">
+              <div>
+                <div className="flex items-center gap-3 px-2 pb-5 border-b border-slate-100">
+                  <img
+                    src={`/nadia/${nadiaState.mood}.jpg`}
+                    alt="Nadia"
+                    className="h-12 w-12 rounded-2xl object-cover border-2 border-emerald-300 shadow-sm transition-all duration-300"
+                  />
+                  <div>
+                    <p className="rpg-text-strong text-base font-extrabold tracking-tight text-forest-950">Nadia</p>
+                    <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600">
+                      <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                      Bestie & Chief of Staff
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => ubahModeTampilan("lobby")}
+                  className="rpg-press mt-4 flex w-full items-center justify-center gap-2 rounded-2xl border border-amber-300/80 bg-gradient-to-r from-amber-300 via-amber-400 to-amber-300 px-3.5 py-2.5 text-xs font-extrabold text-slate-950 shadow-sm transition hover:brightness-105"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  Buka Mode Lobby Nadia
+                </button>
+
+                <nav className="mt-4 space-y-1.5">
+                  {NAV_ITEMS.map((item) => {
+                    const Icon = item.icon;
+                    const active = tabAktif === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setTabAktif(item.id)}
+                        className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-semibold transition ${
+                          active
+                            ? "bg-forest-900 text-white shadow-glow"
+                            : "text-slate-600 hover:bg-forest-50 hover:text-forest-900"
+                        }`}
+                      >
+                        <Icon className="h-4 w-4" />
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </nav>
+              </div>
+
+              <div className="space-y-2 border-t border-slate-100 pt-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    muatData(adminPin);
+                    showToast("Data disinkronkan dari Cloud!");
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-forest-900"
+                >
+                  <RefreshCw className={`h-4 w-4 text-forest-700 ${syncing ? "animate-spin" : ""}`} />
+                  Sinkronkan Data
+                </button>
+                <button
+                  type="button"
+                  onClick={exportCSV}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-forest-900"
+                >
+                  <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+                  Export Excel (CSV)
+                </button>
+                <button
+                  type="button"
+                  onClick={backupJSON}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-forest-900"
+                >
+                  <Download className="h-4 w-4 text-slate-500" />
+                  Backup JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sessionStorage.removeItem("adminPin");
+                    setAdminPin("");
+                    setUnlocked(false);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-50"
+                >
+                  <Lock className="h-4 w-4" />
+                  Kunci Dashboard
+                </button>
+              </div>
+            </aside>
+
+            {/* Main Workspace */}
+            <main className="min-w-0 flex-1 space-y-4 sm:space-y-5">
+              {kontenWorkspace}
+            </main>
+          </div>
+
+          {/* Bottom Floating Nav untuk Mobile (Full-Width 5-Col App Dock, aman di 320px-430px) */}
+          <nav
+            aria-label="Navigasi utama mobile"
+            className="lg:hidden fixed inset-x-3 bottom-3 z-40 mx-auto grid max-w-md grid-cols-5 items-center gap-1 rounded-2xl border border-white/15 bg-forest-950/95 p-1.5 shadow-elevated backdrop-blur-md"
+          >
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = tabAktif === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setTabAktif(item.id);
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                  className={`rpg-press flex flex-col items-center justify-center gap-0.5 rounded-xl py-2 text-[10px] font-bold transition ${
+                    active
+                      ? "bg-emerald-400 text-forest-950 shadow-sm"
+                      : "text-emerald-100/75 hover:text-white"
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  <span className="truncate">{item.shortLabel}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </>
+      )}
 
       {/* Toast Notification + Undo */}
       {toast && (
