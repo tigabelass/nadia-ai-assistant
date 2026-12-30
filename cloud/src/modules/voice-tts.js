@@ -91,7 +91,7 @@ function formatAngkaRupiahUcap(angka) {
   return String(n);
 }
 
-export function siapkanTeksSuaraNadia(rawText, maxChars = 340) {
+export function siapkanTeksSuaraNadia(rawText, maxChars = 680) {
   let s = String(rawText || "");
   // Potong blok log teknis / aksi otomatis di bawah balasan utama
   s = s.split(/\n+⚡\s*Aksi\b/i)[0];
@@ -367,7 +367,7 @@ async function fallbackTranslateTtsId(teksBersih, fetchFn = globalThis.fetch) {
 }
 
 export async function sintesisSuaraNadia(env, rawText, opsi = {}, fetchFn = globalThis.fetch) {
-  const teksBersih = siapkanTeksSuaraNadia(rawText, opsi.maxChars || 340);
+  const teksBersih = siapkanTeksSuaraNadia(rawText, opsi.maxChars || 680);
   if (!teksBersih) {
     throw new Error("Teks suara kosong.");
   }

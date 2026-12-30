@@ -106,7 +106,7 @@ const YAPPING_POOL = [
   },
 ];
 
-function bersihkanUntukUcapDanBubble(rawText, maxChars = 260) {
+function bersihkanUntukUcapDanBubble(rawText, maxChars = 680) {
   const s = String(rawText || "")
     .split(/\n+⚡\s*Aksi\b/i)[0]
     .replace(/```[\s\S]*?```/g, " ")
@@ -141,6 +141,7 @@ export default function NadiaVtuberStage({
   speechEvent = null,
   onToast,
   variant = "card",
+  pauseAutoYap = false,
 }) {
   const stageRef = useRef(null);
   const iframeRef = useRef(null);
@@ -154,6 +155,9 @@ export default function NadiaVtuberStage({
   const quotaCooldownUntilRef = useRef(0);
   const quotaToastShownRef = useRef(false);
   const lastSpeechIdRef = useRef(0);
+  const sedangAutoYapRef = useRef(false);
+  const lastSpeechActivityRef = useRef(0);
+  const pauseAutoYapRef = useRef(pauseAutoYap);
 
   const [ready, setReady] = useState(false);
   const [framing, setFraming] = useState("full");
@@ -180,6 +184,22 @@ export default function NadiaVtuberStage({
   useEffect(() => { loadingVoiceRef.current = loadingVoice; }, [loadingVoice]);
   useEffect(() => { adminPinRef.current = adminPin; }, [adminPin]);
   useEffect(() => { exprChoiceRef.current = exprChoice; }, [exprChoice]);
+  useEffect(() => {
+    pauseAutoYapRef.current = pauseAutoYap;
+    // Begitu panel Chat Nadia dibuka, hentikan monolog auto-yap random yang sedang jalan
+    // agar omongan Nadia 100% fokus & sinkron sama obrolan di panel Chat!
+    if (pauseAutoYap && sedangAutoYapRef.current) {
+      ttsRunIdRef.current += 1;
+      if (ttsAbortRef.current) ttsAbortRef.current.abort();
+      sedangAutoYapRef.current = false;
+      speakingRef.current = false;
+      loadingVoiceRef.current = false;
+      setSpeaking(false);
+      setLoadingVoice(false);
+      showBubble("", 0);
+      callCtrl((c) => c.stopAudio());
+    }
+  }, [pauseAutoYap]);
   useEffect(() => {
     contextRef.current = { sisaTugas, totalTugas, jamTidur, persenBudget, mood };
   }, [sisaTugas, totalTugas, jamTidur, persenBudget, mood]);
@@ -336,20 +356,33 @@ export default function NadiaVtuberStage({
     const kalimat = bersihkanUntukUcapDanBubble(rawTeks);
     if (!kalimat) return;
 
-    // Jika sedang bicara dan yang datang cuma timer auto-yap, jangan potong kalimat yang sedang jalan
-    if (dariAutoYap && (speakingRef.current || loadingVoiceRef.current)) return;
+    // Jika sedang bicara / baru saja selesai bicara atau panel Chat sedang dibuka, tahan auto-yap random!
+    if (
+      dariAutoYap &&
+      (pauseAutoYapRef.current ||
+        speakingRef.current ||
+        loadingVoiceRef.current ||
+        Date.now() - lastSpeechActivityRef.current < 38000)
+    ) {
+      return;
+    }
 
     const runId = ++ttsRunIdRef.current;
     if (ttsAbortRef.current) ttsAbortRef.current.abort();
     const abortCtrl = new AbortController();
     ttsAbortRef.current = abortCtrl;
+    sedangAutoYapRef.current = dariAutoYap;
+    lastSpeechActivityRef.current = Date.now();
     callCtrl((c) => c.stopAudio());
     // Bersihkan bubble kalimat sebelumnya seketika agar TIDAK PERNAH tertinggal saat memuat suara kalimat baru!
     showBubble("", 0);
+    speakingRef.current = false;
     setSpeaking(false);
 
     // Mode Mute: langsung tampilkan bubble & gerak kepala hening pada kalimat yang persis sama
     if (!voiceOnRef.current || !adminPinRef.current) {
+      loadingVoiceRef.current = false;
+      setLoadingVoice(false);
       if (tempExpr && exprChoiceRef.current === "auto") {
         callCtrl((c) => c.setExpr(tempExpr));
       }
@@ -359,6 +392,7 @@ export default function NadiaVtuberStage({
     }
 
     const isCached = ttsCacheRef.current.has(kalimat);
+    loadingVoiceRef.current = true;
     if (!isCached) setLoadingVoice(true);
 
     try {
@@ -373,6 +407,9 @@ export default function NadiaVtuberStage({
             () => {
               // Tampilkan bubble TEPAT pada milidetik file audio kalimat ini mulai keluar dari speaker!
               if (ttsRunIdRef.current !== runId) return;
+              loadingVoiceRef.current = false;
+              speakingRef.current = true;
+              lastSpeechActivityRef.current = Date.now();
               setLoadingVoice(false);
               setSpeaking(true);
               if (tempExpr && exprChoiceRef.current === "auto") {
@@ -391,6 +428,10 @@ export default function NadiaVtuberStage({
       });
 
       if (ttsRunIdRef.current === runId) {
+        speakingRef.current = false;
+        loadingVoiceRef.current = false;
+        sedangAutoYapRef.current = false;
+        lastSpeechActivityRef.current = Date.now();
         setSpeaking(false);
         setLoadingVoice(false);
         showBubble(kalimat, 3200);
@@ -400,6 +441,10 @@ export default function NadiaVtuberStage({
       }
     } catch (err) {
       if (err?.name === "AbortError" || ttsRunIdRef.current !== runId) return;
+      loadingVoiceRef.current = false;
+      speakingRef.current = false;
+      sedangAutoYapRef.current = false;
+      lastSpeechActivityRef.current = Date.now();
       setLoadingVoice(false);
       setSpeaking(false);
       if (err?.isQuota && !quotaToastShownRef.current) {
@@ -419,9 +464,9 @@ export default function NadiaVtuberStage({
     }
   }
 
-  // Mesin Auto-Yapping Nadia: jalan tenang setiap 32-48 detik (aman buat kuota RPM Gemini & 100% suara Aoede!)
+  // Mesin Auto-Yapping Nadia: otomatis pause saat panel Chat dibuka agar tidak bertabrakan dengan teks Chat!
   useEffect(() => {
-    if (!ready || !adminPin || !yapOn) return;
+    if (!ready || !adminPin || !yapOn || pauseAutoYap) return;
     // Jika suara ON tapi browser belum mengizinkan AudioContext (mis. baru F5 tanpa klik apa pun),
     // tunggu sampai audioUnlocked=true agar tidak balapan saat klik pertama
     if (voiceOn && !audioUnlocked) return;
@@ -440,8 +485,10 @@ export default function NadiaVtuberStage({
           !document.hidden &&
           visibleRef.current &&
           yapOnRef.current &&
+          !pauseAutoYapRef.current &&
           !speakingRef.current &&
           !loadingVoiceRef.current &&
+          Date.now() - lastSpeechActivityRef.current >= 38000 &&
           !fokusInput
         ) {
           const item = ambilSatuYapping();
@@ -456,14 +503,14 @@ export default function NadiaVtuberStage({
       }, delayMs);
     }
 
-    // Ocehan pertama keluar 1.8 detik setelah panggung & izin audio siap
-    jadwalkanYapBerikutnya(1800);
+    // Beri jeda awal 3.5 detik setelah panggung siap; bila user sudah klik Yap!/Chat duluan, otomatis dilewati
+    jadwalkanYapBerikutnya(3500);
 
     return () => {
       cancelled = true;
       if (timerId) clearTimeout(timerId);
     };
-  }, [ready, adminPin, yapOn, voiceOn, audioUnlocked]);
+  }, [ready, adminPin, yapOn, voiceOn, audioUnlocked, pauseAutoYap]);
 
   // Bersihkan audio, abort fetch TTS, dan hapus timer seketika saat panggung unmount (mis. pindah Lobby <-> Klasik)
   useEffect(() => {
@@ -684,14 +731,18 @@ export default function NadiaVtuberStage({
           allow="microphone; autoplay"
         />
 
-        {/* Floating VTuber Speech Bubble (muncul tepat saat suara Nadia mulai keluar!) */}
+        {/* Floating VTuber Speech Bubble di dekat kepala/bahu Nadia (jelas terbaca & muncul tepat saat suara mulai keluar!) */}
         {bubbleText && (
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-none relative z-20 mx-auto mb-2.5 max-w-md rounded-2xl border border-amber-200/40 bg-slate-950/85 px-4 py-2.5 text-center text-xs font-semibold leading-relaxed text-white shadow-[0_12px_32px_rgba(0,0,0,0.45)] backdrop-blur-md animate-modal-in"
+            className="pointer-events-none absolute inset-x-4 top-[8%] z-30 mx-auto max-w-md rounded-2xl border border-amber-300/60 bg-slate-950/90 px-4 py-3 text-left text-xs font-semibold leading-relaxed text-white shadow-[0_14px_38px_rgba(0,0,0,0.55)] backdrop-blur-md animate-modal-in"
           >
-            &ldquo;{bubbleText}&rdquo;
+            <div className="mb-1 flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
+              <span className={`h-2 w-2 rounded-full ${speaking ? "bg-amber-400 animate-ping" : "bg-emerald-400"}`} />
+              Nadia Ngomong
+            </div>
+            <p className="max-h-28 overflow-y-auto">&ldquo;{bubbleText}&rdquo;</p>
           </div>
         )}
 

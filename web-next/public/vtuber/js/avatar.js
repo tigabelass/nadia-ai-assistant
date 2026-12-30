@@ -241,8 +241,9 @@ const kmT = {}, exMouth = {};                    // 目標の重み / 表情の�
 const kmVow = { a: 0, i: 0, u: 0, e: 0, o: 0, vol: 0 };
 function keyMouthStep(dt) {
   const km = keyMouth, names = km.names;
-  // 表情のぶん
-  const em = (EXPR[ST.exprName] && EXPR[ST.exprName].mouth) || { closed: 1 };
+  // Saat suara TTS / lip-sync aktif, gunakan mulut tertutup sebagai basis jeda suku kata
+  // agar mulut benar-benar buka-tutup sinkron mengikuti suara (tidak menganga di ekspresi 笑顔/にやり/ぽかん)!
+  const em = (ST.ttsPlaying || ST.talkDemo >= 0) ? { closed: 1 } : ((EXPR[ST.exprName] && EXPR[ST.exprName].mouth) || { closed: 1 });
   const k = dt > 1e-5 ? 1 - Math.exp(-dt * 13) : 1;
   let se = 0;
   for (const nm of names) { const c0 = exMouth[nm] ?? (nm === 'closed' ? 1 : 0); exMouth[nm] = c0 + ((em[nm] || 0) - c0) * k; se += exMouth[nm]; }

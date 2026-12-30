@@ -1021,6 +1021,7 @@ export default function DashboardPage() {
                 persenBudget={persenBudget}
                 speechEvent={vtuberSpeech}
                 onToast={showToast}
+                pauseAutoYap={tabAktif === "nadia"}
               />
             </div>
           </div>
@@ -2084,6 +2085,7 @@ export default function DashboardPage() {
               persenBudget={persenBudget}
               speechEvent={vtuberSpeech}
               onToast={showToast}
+              pauseAutoYap={lobbyPanel === "nadia"}
             />
           }
           panelAktif={lobbyPanel}

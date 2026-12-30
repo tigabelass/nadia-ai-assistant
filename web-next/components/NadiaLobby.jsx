@@ -168,9 +168,9 @@ export default function NadiaLobby({
         className="pointer-events-none absolute inset-0 bg-gradient-to-b from-slate-950/70 via-transparent to-slate-950/80"
       />
 
-      {/* Panggung Nadia (tengah) */}
+      {/* Panggung Nadia (tengah — z-[25] agar tetap tajam & terang di sebelah panel Chat saat panel terbuka) */}
       <div
-        className="absolute bottom-[78px] left-1/2 top-[70px] w-[min(46vw,760px)] transition-transform duration-500 ease-out"
+        className="absolute bottom-[78px] left-1/2 top-[70px] z-[25] w-[min(46vw,760px)] transition-transform duration-500 ease-out"
         style={{ transform: `translateX(calc(-50% + ${geserNadia}))` }}
       >
         {stage}
@@ -260,10 +260,13 @@ export default function NadiaLobby({
       {/* ===== Kolom Kiri ===== */}
       <aside
         className={`absolute left-5 top-[92px] z-10 flex w-[230px] flex-col gap-2 transition-opacity duration-300 ${
-          panelAktif && panelLebar ? "pointer-events-none opacity-0" : "opacity-100"
+          panelAktif ? "pointer-events-none opacity-0" : "opacity-100"
         }`}
       >
         <div className="mb-1 rounded-2xl border border-white/10 bg-slate-950/50 p-3 backdrop-blur-md">
+          <p className="mb-1 text-[9.5px] font-extrabold uppercase tracking-wider text-emerald-300/90">
+            Status Hari Ini
+          </p>
           <p className="text-[12px] font-bold leading-snug text-white">{statusNadia.judul}</p>
           <p className="mt-1 text-[10.5px] leading-relaxed text-slate-400">{statusNadia.sub}</p>
         </div>
